@@ -3,41 +3,49 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#4fb8e8">
+  <meta name="theme-color" content="#58b7ef">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>釣到你了！</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎣</text></svg>">
+  <link rel="icon" href="data:,">
+  <link rel="preload" href="vendor/fonts/fusion-pixel-12px-tc.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
   <div id="app">
+    <div id="menu-bg" class="menu-bg" aria-hidden="true"><canvas id="menu-pond"></canvas></div>
+
     <section id="s-home" class="screen active">
       <div class="home-inner">
-        <div class="logo">🎣</div>
-        <h1>釣到你了！</h1>
-        <p class="sub">兩支手機連線，一人當魚、一人當漁夫</p>
-
-        <label class="field">
-          <span>你的暱稱</span>
-          <input id="name" maxlength="8" placeholder="例如：寶貝" autocomplete="off">
-        </label>
-
-        <button id="btn-host" class="btn big primary">開房間</button>
-
-        <div class="divider"><span>或加入對方的房間</span></div>
-
-        <div class="join-row">
-          <input id="join-code" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="4 位數房號" autocomplete="off">
-          <button id="btn-join" class="btn big">加入</button>
+        <div class="sign">
+          <h1>釣到你了！</h1>
+          <p>兩支手機，一人當魚、一人當漁夫</p>
         </div>
-        <p id="home-msg" class="msg"></p>
 
-        <details class="howto">
-          <summary>怎麼玩？</summary>
+        <div class="panel home-panel">
+          <label class="field">
+            <span>你的暱稱</span>
+            <input id="name" maxlength="8" placeholder="例如：寶貝" autocomplete="off">
+          </label>
+          <button id="btn-host" class="btn big primary"><i class="px px-door"></i>開房間</button>
+          <div class="divider"><span>或加入對方的房間</span></div>
+          <div class="join-row">
+            <input id="join-code" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="4 位數房號" aria-label="4 位數房號" autocomplete="off">
+            <button id="btn-join" class="btn big">加入</button>
+          </div>
+          <p id="home-msg" class="msg" role="status"></p>
+        </div>
+
+        <div class="toggle-row">
+          <button class="btn small" type="button" data-snd="music"></button>
+          <button class="btn small" type="button" data-snd="sfx"></button>
+        </div>
+
+        <details class="panel howto">
+          <summary><i class="px px-book"></i>怎麼玩？</summary>
           <ol>
             <li><b>暗流試探</b>：魚游到浮標旁邊，按住「假咬」或「真咬」。真咬才能吃到餌，但會被釣；漁夫看不到魚，只看得到浮標和魚影，要在魚<b>真咬</b>的時候按「提竿」。提竿落空會少一個餌。</li>
             <li>魚吃掉 3 個餌就贏；75 秒內都沒吃完，魚會餓暈被撈走。</li>
-            <li>漁夫可以用<b>📡 聲納</b>找魚；魚可以<b>躲進海草叢</b>，也可以吃<b>🦐 小蝦</b>集大招。</li>
+            <li>漁夫可以用<b>聲納</b>找魚；魚可以<b>躲進海草叢</b>，也可以吃<b>小蝦</b>集大招。</li>
             <li><b>熱血拔河</b>：漁夫狂點「收線」、魚狂點「掙扎」，比手速！張力太高會斷線。魚集滿衝刺氣後可以滑動衝刺，漁夫要在 1 秒內按下跳出來的<b>紅色反制鈕</b>擋下來。魚跳出水面時漁夫要<b>放手</b>！</li>
             <li>每個角色都有一招大絕，集滿氣就能放。一共 6 局，最後一局分數 ×2，輸的人轉懲罰輪盤。</li>
           </ol>
@@ -63,20 +71,23 @@
 
     <section id="s-play" class="screen">
       <canvas id="pond"></canvas>
+      <canvas id="pond-fx" class="pond-fx" aria-hidden="true"></canvas>
       <div class="hud-top">
-        <div class="scorebar">
-          <span class="who me" id="h-me"></span>
-          <b id="h-score-me">0</b>
-          <span class="vs">:</span>
-          <b id="h-score-op">0</b>
-          <span class="who op" id="h-op"></span>
+        <div class="hud-line">
+          <div class="scorebar">
+            <span class="who" id="h-me"></span>
+            <b id="h-score-me">0</b>
+            <i class="vs">:</i>
+            <b id="h-score-op">0</b>
+            <span class="who op" id="h-op"></span>
+          </div>
+          <button id="btn-pause" class="chip pause" aria-label="暫停"><i class="px px-pause"></i></button>
         </div>
         <div class="hud-row">
-          <span id="h-round" class="pill"></span>
-          <span id="h-timer" class="pill timer"></span>
-          <button id="btn-pause" class="pill icon" aria-label="暫停">⏸</button>
+          <span id="h-round" class="chip"></span>
+          <span id="h-timer" class="chip timer"></span>
+          <span id="h-status" class="hud-row"></span>
         </div>
-        <div id="h-status" class="hud-row status"></div>
       </div>
       <div id="fight-hud" hidden>
         <div class="meter">
@@ -96,8 +107,8 @@
         </div>
         <div class="meter">
           <span class="meter-label">對決</span>
-          <div class="bar power"><div id="h-power-fill"></div><span id="h-power-spark" class="spark">⚡</span></div>
-          <span class="meter-val power-ends">🎣🐟</span>
+          <div class="bar power"><div id="h-power-fill"></div><span id="h-power-spark" class="spark"><i class="px px-bolt"></i></span></div>
+          <span class="meter-val power-ends"><i class="px px-rod"></i><i class="px px-fish"></i></span>
         </div>
       </div>
       <div id="eat-bar" class="eat-bar" hidden><div id="eat-fill"></div><span>吃餌進度</span></div>
@@ -111,13 +122,17 @@
       </button>
       <p id="hint" class="play-hint"></p>
       <div id="controls" class="controls"></div>
-      <div id="ink" class="ink" hidden></div>
+      <div id="ink" class="ink" hidden><span>墨汁！用手指擦掉</span></div>
       <div id="pause-overlay" class="overlay" hidden>
         <div class="panel">
-          <h2>⏸ 暫停中</h2>
+          <h2>暫停中</h2>
           <p>上菜了嗎？慢慢吃～</p>
           <button class="btn big primary" data-act="resume">繼續</button>
-          <button class="btn" id="btn-quality" type="button">畫質：自動</button>
+          <div class="toggle-row">
+            <button class="btn small" type="button" data-snd="music"></button>
+            <button class="btn small" type="button" data-snd="sfx"></button>
+          </div>
+          <button class="btn small" id="btn-quality" type="button">畫質：自動</button>
           <p class="hint">手機會卡的話，把畫質調成「低」</p>
         </div>
       </div>
@@ -128,7 +143,8 @@
 
     <div id="overlay-lost" class="overlay" hidden>
       <div class="panel">
-        <h2>😢 連線中斷</h2>
+        <i class="px px-cry" style="--s:5px"></i>
+        <h2>連線中斷</h2>
         <p id="lost-msg">對方好像離開了。</p>
         <button class="btn big primary" data-act="home">回首頁</button>
       </div>

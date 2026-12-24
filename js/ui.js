@@ -3,14 +3,33 @@
 import { FISH, FISHERS, REASONS } from './data.js';
 import { rolesFor, sideOf, other, loserOf } from './match.js';
 import { sfx } from './audio.js';
+import { esc, icon, portrait } from './icons.js';
+import { PALETTE } from './pixels.js';
 
 const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const RPS_EMOJI = { rock: '✊', paper: '✋', scissors: '✌️' };
-const WHEEL_COLORS = ['#ffb3c6', '#ffd6a5', '#fdffb6', '#caffbf', '#9bf6ff', '#a0c4ff', '#bdb2ff', '#ffc6ff'];
+const RPS = ['rock', 'paper', 'scissors'];
+const RPS_LABEL = { rock: '石頭', paper: '布', scissors: '剪刀' };
+const WHEEL_COLORS = ['#ff8a8f', '#ffe867', '#8bd46a', '#8be9fd', '#cfa8ff', '#ffb066', '#7df0d6', '#ffc6d9'];
 
-function charLine(data) {
-  return `${data.emoji} ${esc(data.name)}`;
+// 選角畫面的能力格（1～5）
+const STATS = {
+  fish: [
+    ['速度', (c) => (c.speed - 0.3) * 60],
+    ['力氣', (c) => 3 + (c.pull - 1) * 7],
+    ['隱身', (c) => 6 - c.shadow * 15],
+    ['分數', (c) => (c.weight - 80) / 14],
+  ],
+  fisher: [
+    ['收線', (c) => 3 + (c.reel - 1) * 7],
+    ['韌性', (c) => 3 + (c.snapAt - 100) / 7],
+    ['偵查', (c) => 2 + c.shadowBonus * 21],
+    ['魚餌', (c) => 3 + (c.baits - 5) * 2],
+  ],
+};
+
+function statRow([label, fn], c) {
+  const n = Math.max(1, Math.min(5, Math.round(fn(c))));
+  return `<div class="stat">${label}<span class="pips" role="img" aria-label="${n} / 5">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</span></div>`;
 }
 
 export class Screens {
@@ -52,19 +71,19 @@ export class Screens {
   setup(m) {
     const isHost = this.me === 'host';
     const items = m.penalties
-      .map((p, i) => `<li><span>${esc(p)}</span>${isHost ? `<button class="x" data-act="del-penalty" data-i="${i}" aria-label="刪除">✕</button>` : ''}</li>`)
+      .map((p, i) => `<li><span>${esc(p)}</span>${isHost ? `<button class="x" data-act="del-penalty" data-i="${i}" aria-label="刪除 ${esc(p)}">${icon('cross')}</button>` : ''}</li>`)
       .join('');
     const key = JSON.stringify([m.penalties, m.names]);
     this.paint('s-setup', key, `
       <div class="panel">
-        <div class="vs-names">💑 ${esc(m.names.host)} vs ${esc(m.names.guest)}</div>
-        <h2>🎡 輸的人要…</h2>
+        <div class="vs-names">${esc(m.names.host)} ${icon('heart')} ${esc(m.names.guest)}</div>
+        <h2>輸的人要…</h2>
         <p class="hint">${isHost ? '設定懲罰輪盤，最後輸的人要轉！' : '房主正在設定懲罰輪盤…'}</p>
         <ul class="penalty-list">${items || '<li><span class="hint">沒有懲罰，純比賽！</span></li>'}</ul>
         ${isHost ? `
           <div class="add-row">
-            <input id="penalty-input" maxlength="30" placeholder="自己加一個懲罰">
-            <button class="btn" data-act="add-penalty">新增</button>
+            <input id="penalty-input" maxlength="30" placeholder="自己加一個懲罰" aria-label="自己加一個懲罰">
+            <button class="btn small" data-act="add-penalty">新增</button>
           </div>
           <button class="btn big primary" data-act="start">開始對戰！</button>` : '<p class="hint">等房主按開始…</p>'}
       </div>`);
@@ -78,18 +97,18 @@ export class Screens {
     const key = JSON.stringify([m.rps, m.rpsWinner]);
     let body;
     if (m.rpsWinner) {
-      const text = m.rpsWinner === 'tie' ? '平手！再一次' : m.rpsWinner === this.me ? '你贏了！你先當漁夫 🎣' : `${esc(m.names[op])} 先當漁夫，你先當魚 🐟`;
+      const text = m.rpsWinner === 'tie' ? '平手！再一次' : m.rpsWinner === this.me ? '你贏了！你先當漁夫' : `${esc(m.names[op])} 先當漁夫，你先當魚`;
       body = `
-        <div class="rps-result">${RPS_EMOJI[m.rps[this.me]]} vs ${RPS_EMOJI[m.rps[op]]}</div>
+        <div class="rps-result">${icon(m.rps[this.me], 6)}<span>VS</span>${icon(m.rps[op], 6)}</div>
         <h2>${text}</h2>`;
     } else {
       body = `
         <div class="rps-row">
-          ${Object.keys(RPS_EMOJI).map((k) => `<button class="rps-btn ${mine === k ? 'chosen' : ''}" data-act="rps" data-pick="${k}" ${mine ? 'disabled' : ''}>${RPS_EMOJI[k]}</button>`).join('')}
+          ${RPS.map((k) => `<button class="rps-btn ${mine === k ? 'chosen' : ''}" data-act="rps" data-pick="${k}" aria-label="${RPS_LABEL[k]}" ${mine ? 'disabled' : ''}>${icon(k, 4)}</button>`).join('')}
         </div>
-        <p class="hint">${mine ? `你出了 ${RPS_EMOJI[mine]}，等對方…` : '贏的人先當漁夫'}</p>`;
+        <p class="hint">${mine ? `你出了${RPS_LABEL[mine]}，等對方…` : '贏的人先當漁夫'}</p>`;
     }
-    if (this.paint('s-rps', key, `<div class="panel"><h2>✊ 猜拳！</h2>${body}</div>`) && m.rpsWinner) sfx(m.rpsWinner === this.me ? 'win' : 'tap');
+    if (this.paint('s-rps', key, `<div class="panel"><h2>猜拳！</h2>${body}</div>`) && m.rpsWinner) sfx(m.rpsWinner === this.me ? 'win' : 'tap');
   }
 
   // ---------- 選角 ----------
@@ -101,31 +120,38 @@ export class Screens {
     }
     const side = sideOf(m, this.me);
     const table = side === 'fisher' ? FISHERS : FISH;
+    if (!this.selected) this.selected = Object.keys(table)[0];
     const picked = m.picks[this.me];
     const opReady = !!m.picks[other(this.me)];
     const last = m.roundNo === m.totalRounds - 1;
     const sel = picked || this.selected;
     const key = JSON.stringify([m.roundNo, m.roundSerial, side, picked, opReady, this.selected]);
-    const cards = Object.values(table).map((c) => `
-      <button class="card ${sel === c.id ? 'selected' : ''}" data-act="card" data-id="${c.id}" ${picked ? 'disabled' : ''}>
-        <div class="emoji">${c.emoji}</div>
-        <div class="name">${esc(c.name)}</div>
-        <div class="tag">${esc(c.tag)}${side === 'fish' ? ` · ${c.weight} 分` : ''}</div>
-        <div class="line"><b>被動</b> ${esc(c.passive)}</div>
-        <div class="line"><b>大招・${esc(c.ult.name)}</b> ${esc(c.ult.desc)}</div>
-      </button>`).join('');
+    const c = table[sel];
+    const cards = Object.values(table).map((x) => `
+      <button class="card ${side} ${sel === x.id ? 'selected' : ''}" data-act="card" data-id="${x.id}" aria-label="${esc(x.name)}" ${picked ? 'disabled' : ''}>${portrait(x.id, 2)}</button>`).join('');
     const foot = picked
-      ? `<p>已選 <b>${charLine(table[picked])}</b>，等對方選…${opReady ? '' : '（對方看不到你選什麼）'}</p>
+      ? `<p>已選 ${esc(c.name)}，等對方選…${opReady ? '' : '<br>（對方看不到你選什麼）'}</p>
          <button class="btn ghost" data-act="unpick">改選</button>`
-      : `<button class="btn big primary block" data-act="confirm" ${this.selected ? '' : 'disabled'}>就決定是你了！</button>`;
+      : '<button class="btn big primary" data-act="confirm">就決定是你了！</button>';
     this.paint('s-select', key, `
-      <div class="select-head">
-        <div class="hint">第 ${m.roundNo + 1} / ${m.totalRounds} 局${last ? '<span class="x2">最後一局 分數 ×2！</span>' : ''}</div>
-        <h2>這局你是 <span class="role-badge ${side}">${side === 'fisher' ? '🎣 漁夫' : '🐟 魚'}</span></h2>
-        <div class="hint">對方：${opReady ? '選好了 ✅' : '還在選…'}</div>
-      </div>
-      <div class="cards">${cards}</div>
-      <div class="select-foot">${foot}</div>`);
+      <div class="select-wrap">
+        <div class="select-head">
+          <span class="role-badge">${icon(side === 'fisher' ? 'rod' : 'fish')}這局你是${side === 'fisher' ? '漁夫' : '魚'}</span>
+          <span>${last ? '<span class="x2">最後一局 ×2</span>' : `第 ${m.roundNo + 1} / ${m.totalRounds} 局`}</span>
+        </div>
+        <div class="cards">${cards}</div>
+        <div class="stage ${side}">
+          <div class="stage-name">${esc(c.name)}<small>${esc(c.tag)}${side === 'fish' ? ` · ${c.weight} 分` : ''}</small></div>
+          ${portrait(c.id, side === 'fisher' ? 3 : 4, true)}
+        </div>
+        <div class="panel dialog ${side}">
+          <div class="stats">${STATS[side].map((x) => statRow(x, c)).join('')}</div>
+          <div class="line"><b>被動</b><span>${esc(c.passive)}</span></div>
+          <div class="line"><b>大招</b><span>${icon('star')}${esc(c.ult.name)}：${esc(c.ult.desc)}</span></div>
+        </div>
+        <div class="select-foot">${foot}</div>
+        ${opReady && !picked ? `<div class="select-foot"><p>${icon('check')} 對方選好了</p></div>` : ''}
+      </div>`);
   }
 
   // ---------- 揭曉 ----------
@@ -138,19 +164,15 @@ export class Screens {
     const key = `${r.serial}`;
     if (this.paint('s-reveal', key, `
       <div class="reveal">
-        <div class="side">
-          <div class="big-emoji">${P.emoji}</div>
-          <h2>${esc(P.name)}</h2>
-          <div>🎣 ${esc(m.names[roles.fisher])}</div>
-          <div class="ult">大招：${esc(P.ult.name)}</div>
+        <div class="side a">
+          ${portrait(P.id, 3)}
+          <div class="info"><h2>${esc(P.name)}</h2><div>${icon('rod')} ${esc(m.names[roles.fisher])}</div><div class="ult">${esc(P.ult.name)}</div></div>
+        </div>
+        <div class="side b">
+          ${portrait(F.id, 5)}
+          <div class="info"><h2>${esc(F.name)}</h2><div>${icon('fish')} ${esc(m.names[roles.fish])}</div><div class="ult">${esc(F.ult.name)}</div></div>
         </div>
         <div class="vs">VS</div>
-        <div class="side">
-          <div class="big-emoji">${F.emoji}</div>
-          <h2>${esc(F.name)}</h2>
-          <div>🐟 ${esc(m.names[roles.fish])}</div>
-          <div class="ult">大招：${esc(F.ult.name)}</div>
-        </div>
       </div>`)) sfx('ult');
   }
 
@@ -171,10 +193,10 @@ export class Screens {
     const F = FISH[h.fish];
     if (h.winnerSide === 'fisher') {
       return h.reason === 'caught'
-        ? `${P.emoji} ${esc(m.names[h.fisherId])} 釣到了 ${F.emoji}${esc(F.name)}`
-        : `${F.emoji} ${esc(m.names[h.fishId])} 餓暈被撈走`;
+        ? `${esc(m.names[h.fisherId])}（${esc(P.name)}）釣到了${esc(F.name)}`
+        : `${esc(m.names[h.fishId])}（${esc(F.name)}）餓暈被撈走`;
     }
-    return `${F.emoji} ${esc(m.names[h.fishId])} 逃走：${esc(REASONS[h.reason])}`;
+    return `${esc(m.names[h.fishId])}（${esc(F.name)}）逃走：${esc(REASONS[h.reason])}`;
   }
 
   roundEnd(m) {
@@ -184,15 +206,14 @@ export class Screens {
     const lastRound = m.roundNo + 1 >= m.totalRounds;
     this.paint('s-roundEnd', key, `
       <div class="panel">
-        <div class="result-emoji">${iWin ? '🎉' : '😭'}</div>
         <h2>${iWin ? '這局你贏了！' : '這局輸了…'}</h2>
+        <div class="podium ${h.winnerSide}">${portrait(h.winnerSide === 'fisher' ? h.fisher : h.fish, h.winnerSide === 'fisher' ? 2 : 4, true)}</div>
         <p>${this.describe(m, h)}</p>
-        <p class="hint">${esc(REASONS[h.reason])}</p>
         <div class="points">${esc(m.names[h.winnerId])} +${h.points}</div>
         ${this.scoreBoard(m)}
         ${m.ready[this.me]
           ? `<p class="hint">等對方準備…</p>`
-          : `<button class="btn big primary" data-act="ready">${lastRound ? '看總結算 🏆' : '下一局（交換角色）'}</button>`}
+          : `<button class="btn big primary" data-act="ready">${lastRound ? '看總結算' : '下一局（交換角色）'}</button>`}
         ${m.ready[other(this.me)] && !m.ready[this.me] ? '<p class="hint">對方已經準備好了！</p>' : ''}
       </div>`);
   }
@@ -204,7 +225,7 @@ export class Screens {
     const op = other(this.me);
     const canSpin = !m.wheel && m.penalties.length && (!loser || loser === this.me);
     const key = JSON.stringify([m.scores, m.wheel, m.ready, m.penalties]);
-    const title = !loser ? '平手！🤝' : loser === this.me ? `${esc(m.names[op])} 贏了！😭` : '你贏了！🏆';
+    const title = !loser ? '平手！' : loser === this.me ? `${esc(m.names[op])} 贏了！` : '你贏了！';
     const history = m.history.map((h) => `
       <li class="${h.winnerId === this.me ? 'win' : ''}">
         <span class="r">${h.roundNo + 1}</span>
@@ -215,20 +236,21 @@ export class Screens {
     if (m.penalties.length) {
       const who = loser ? (loser === this.me ? '你' : esc(m.names[loser])) : '你們兩個';
       wheel = `
-        <h3>🎡 懲罰輪盤：${who}要轉！</h3>
-        <div class="wheel-wrap"><canvas id="wheel" width="520" height="520"></canvas><div class="pointer">🔻</div></div>
+        <h3>懲罰輪盤：${who}要轉！</h3>
+        <div class="wheel-wrap"><canvas id="wheel" width="132" height="132"></canvas><canvas id="wheel-text" width="792" height="792"></canvas><div class="pointer">${icon('arrowDown', 3)}</div></div>
         <div class="penalty-result" id="penalty-result"></div>
         ${canSpin ? '<button class="btn big primary" data-act="spin">轉！</button>' : m.wheel ? '' : `<p class="hint">等 ${esc(m.names[loser])} 轉輪盤…</p>`}`;
     }
     const painted = this.paint('s-final', key, `
       <div class="panel">
+        ${icon(!loser ? 'heart' : loser === this.me ? 'cry' : 'trophy', 5)}
         <h2>${title}</h2>
         ${this.scoreBoard(m)}
         <ul class="history">${history}</ul>
         ${wheel}
         ${m.ready[this.me]
           ? '<p class="hint">等對方…</p>'
-          : '<button class="btn big" data-act="rematch">再來一場 🔁</button>'}
+          : `<button class="btn big" data-act="rematch">${icon('retry')}再來一場</button>`}
         <button class="btn ghost" data-act="home">回首頁</button>
       </div>`);
     if (!painted) return;
@@ -238,7 +260,7 @@ export class Screens {
         this.wheelShown = m.wheel.spin;
         this.spinWheel(m.penalties, m.wheel.index);
       } else if (m.wheel) {
-        $('penalty-result').textContent = `👉 ${m.penalties[m.wheel.index]}`;
+        $('penalty-result').textContent = m.penalties[m.wheel.index];
       }
     }
     if (!this.finalCheered) {
@@ -247,39 +269,63 @@ export class Screens {
     }
   }
 
+  // 輪盤底圖是低解析度逐像素上色（邊緣才是硬的），文字畫在上面另一張高解析度畫布
   drawWheel(items, angle) {
     const c = $('wheel');
     if (!c) return;
-    const ctx = c.getContext('2d');
-    const R = c.width / 2;
     const n = items.length;
-    ctx.clearRect(0, 0, c.width, c.height);
+    const TAU = Math.PI * 2;
+    const size = c.width;
+    const mid = (size - 1) / 2;
+    const g = c.getContext('2d');
+    const img = g.createImageData(size, size);
+    this.wheelRgb ||= [...WHEEL_COLORS, PALETTE.k, PALETTE.M, PALETTE.n, '#ffffff'].map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)));
+    const [INK, HI, WOOD, WHITE] = this.wheelRgb.slice(WHEEL_COLORS.length);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const d = Math.hypot(x - mid, y - mid);
+        if (d > 65.5) continue;
+        let col;
+        if (d > 64 || (d > 57 && d < 58.5)) col = INK;
+        else if (d >= 58.5) col = Math.floor(((Math.atan2(y - mid, x - mid) + TAU) / TAU) * 24) % 2 ? HI : WOOD;
+        else if (d < 7) col = d < 5 ? WHITE : INK;
+        else {
+          const a = (((Math.atan2(y - mid, x - mid) + Math.PI / 2 - angle) % TAU) + TAU) % TAU;
+          const u = (a / TAU) * n;
+          const edge = Math.min(u % 1, 1 - (u % 1)) * (TAU / n) * d;
+          col = n > 1 && edge < 0.7 ? INK : this.wheelRgb[this.wheelColor(Math.floor(u) % n, n)];
+        }
+        const o = (y * size + x) * 4;
+        [img.data[o], img.data[o + 1], img.data[o + 2]] = col;
+        img.data[o + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+
+    const t = $('wheel-text');
+    const ctx = t.getContext('2d');
+    ctx.clearRect(0, 0, t.width, t.height);
     ctx.save();
-    ctx.translate(R, R);
-    ctx.rotate(angle);
+    ctx.translate(t.width / 2, t.height / 2);
+    ctx.rotate(angle - Math.PI / 2);
+    ctx.fillStyle = PALETTE.k;
+    ctx.font = '36px "Fusion Pixel TC", "PingFang TC", "Noto Sans TC", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
     for (let i = 0; i < n; i++) {
-      const a0 = (i / n) * Math.PI * 2 - Math.PI / 2;
-      const a1 = ((i + 1) / n) * Math.PI * 2 - Math.PI / 2;
-      ctx.fillStyle = WHEEL_COLORS[i % WHEEL_COLORS.length];
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.arc(0, 0, R - 4, a0, a1);
-      ctx.fill();
       ctx.save();
-      ctx.rotate((a0 + a1) / 2);
-      ctx.fillStyle = '#23324a';
-      ctx.font = 'bold 26px sans-serif';
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'middle';
-      const label = items[i].length > 8 ? items[i].slice(0, 8) + '…' : items[i];
-      ctx.fillText(label, R - 20, 0);
+      ctx.rotate(((i + 0.5) / n) * TAU);
+      const label = [...items[i]].length > 8 ? [...items[i]].slice(0, 7).join('') + '…' : items[i];
+      ctx.fillText(label, 330, 0);
       ctx.restore();
     }
     ctx.restore();
-    ctx.fillStyle = '#fff';
-    ctx.beginPath();
-    ctx.arc(R, R, 28, 0, Math.PI * 2);
-    ctx.fill();
+  }
+
+  // 相鄰兩格（包含頭尾相接）不要同色
+  wheelColor(i, n) {
+    const k = WHEEL_COLORS.length;
+    return i === n - 1 && n % k === 1 && n > 1 ? 3 : i % k;
   }
 
   spinWheel(items, index) {
@@ -304,7 +350,7 @@ export class Screens {
       if (p < 1) requestAnimationFrame(step);
       else {
         const el = $('penalty-result');
-        if (el) el.textContent = `👉 ${items[index]}`;
+        if (el) el.textContent = items[index];
         sfx('win');
       }
     };
