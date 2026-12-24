@@ -1,6 +1,6 @@
 # 釣到你了！🎣
 
-情侶用兩支手機連線玩的釣魚對戰遊戲。不用登入、不用下載，兩人輪流當魚和漁夫。
+情侶用兩支手機連線玩的釣魚對戰遊戲。不用登入、不用下載，兩人輪流當魚和漁夫。16-bit 像素畫風，附 8-bit 背景音樂（首頁和暫停選單可以分別關掉音樂、音效）。
 
 - 玩法企劃：[docs/GAME_DESIGN.md](docs/GAME_DESIGN.md)
 
@@ -44,6 +44,10 @@ npm test    # 跑遊戲邏輯的單元測試
 | `js/match.js` | 整場流程：設定 → 猜拳 → 選角 → 對戰 → 結算 |
 | `js/net.js` | 連線（PeerJS / 本機測試用 BroadcastChannel） |
 | `js/main.js` | 進入點、房主主迴圈、狀態同步 |
-| `js/play.js` / `js/render.js` | 對戰畫面的操作、HUD 與 Canvas 繪圖 |
+| `js/play.js` / `js/render.js` | 對戰畫面的操作、HUD 與池塘繪圖（低解析度畫布放大） |
+| `js/characters.js` | 漁夫和魚的動作 |
+| `js/pixels.js` | 所有像素圖和調色盤，用文字格子寫成，想改圖直接改這裡 |
+| `js/icons.js` | 把像素圖變成選單和按鈕用的圖示 |
+| `js/audio.js` | 音效和背景音樂（即時合成，沒有音檔） |
 | `js/ui.js` | 其他畫面（選角、結算、輪盤…） |
-| `vendor/` | PeerJS 與 QR code 函式庫（MIT） |
+| `vendor/` | PeerJS 與 QR code 函式庫（MIT）、Fusion Pixel 像素字型（OFL） |

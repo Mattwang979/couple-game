@@ -1,48 +1,90 @@
-// 釣魚畫面（Canvas）：側面剖面圖。
+// 池塘畫面（像素版）：側面剖面圖。
 // 上面是天空和左邊碼頭上的漁夫，中間是水面，下面是水底。
 // 世界座標：x 0~1 是水平位置，y 0~1 是水深（0 = 水面、1 = 水底）。
 //
-// 效能：不會動的背景（天空、遠山、水體、沙地、裝飾、木樁）在 resize 時畫進離屏 canvas，
-// 每幀只貼一次；所有 emoji 都走 sprites.js 的圖片快取；畫質分高 / 中 / 低三級。
+// 主畫布是低解析度（一個遊戲像素 = P 個 CSS 像素，手機上 P = 2），再用 CSS 放大成硬邊方塊；
+// 中文字在低解析度下看不清楚，所以另外畫在上層的高解析度文字畫布（fx）。
+// 對外的 w、h、bY、pierW、toWorld 都是 CSS 像素；a 開頭的是遊戲像素。
 
 import { FISH, FISHERS, RULES } from './data.js';
 import { bobberDip, isFrozen, fishInAir, inSeaweed } from './game.js';
-import { setSpriteScale, drawSprite } from './sprites.js';
-import { fisherPose, drawFisherman, drawFishChar, drawAura, drawReadyRing, drawBubble } from './characters.js';
+import { PALETTE, pix, iconCanvas } from './pixels.js';
+import { fisherPose, drawFisherman, drawFishChar, drawAura, drawReadyRing, pxLine, pxCurve, pxRing } from './characters.js';
 
 const SURFACE = 0.32; // 水面在畫面高度的比例
+const SURFACE_SHORT = 0.36; // 矮螢幕把水面往下移，漁夫才不會被上面的資訊列擋住
 const BOTTOM = 0.82; // 水底
 const PIER = 0.2; // 碼頭寬度（畫面寬度比例）
+const FONT = '"Fusion Pixel TC", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif';
 
-const SEAWEED = [0.08, 0.27, 0.33, 0.52, 0.71, 0.86, 0.93];
+const SKY = ['#58b7ef', '#7ccaf5', '#a6def9', '#d4f0f7', '#ffedc8'];
+const WATER = ['#45c4ea', '#2ba5dd', '#2088c8', '#1c6cab', '#19528c', '#173f72'];
+const SAND = ['#f6dba4', '#e3bd7d', '#c89a5f', '#a97a4a'];
+const FOAM = '#d9f6ff';
+
+const WEEDS = [0.08, 0.24, 0.48, 0.55, 0.86, 0.94];
 const DECOR = [
-  { x: 0.42, e: '🪸', s: 30 },
-  { x: 0.78, e: '🐚', s: 20 },
-  { x: 0.62, e: '🪨', s: 26 },
-  { x: 0.18, e: '🪨', s: 22 },
+  { x: 0.5, n: 'coral' },
+  { x: 0.9, n: 'shell' },
+  { x: 0.6, n: 'rock' },
+  { x: 0.2, n: 'rock' },
 ];
-const SMALL_FISH = [
-  { y: 0.25, speed: 0.035, off: 0.1, size: 7, color: '#ffb347' },
-  { y: 0.6, speed: 0.025, off: 0.6, size: 9, color: '#7ee0c3' },
-  { y: 0.78, speed: 0.045, off: 0.3, size: 6, color: '#ff8fab' },
-  { y: 0.45, speed: 0.02, off: 0.85, size: 8, color: '#b7a6ff' },
+const MINNOWS = [
+  { y: 0.25, speed: 0.035, off: 0.1, n: 'minnow' },
+  { y: 0.6, speed: 0.025, off: 0.6, n: 'minnow2' },
+  { y: 0.8, speed: 0.045, off: 0.3, n: 'minnow3' },
+  { y: 0.45, speed: 0.02, off: 0.85, n: 'minnow2' },
 ];
 const CLOUDS = [
-  { y: 0.07, speed: 0.012, off: 0.1, s: 1 },
-  { y: 0.15, speed: 0.008, off: 0.55, s: 0.75 },
-  { y: 0.1, speed: 0.01, off: 0.9, s: 0.6 },
+  { y: 0.1, speed: 0.012, off: 0.1 },
+  { y: 0.34, speed: 0.008, off: 0.55 },
+  { y: 0.2, speed: 0.01, off: 0.95 },
 ];
 
-// 畫質設定
+// 畫質設定：主畫布解析度已經很低，只控制特效數量；text 是文字層的解析度上限
+// （文字層蓋滿整個畫面，解析度太高時光是合成就會拖慢舊手機）
 export const QUALITY = {
-  high: { dpr: 2, rays: 5, smallFish: true, seaweedSway: true, bubbles: 10, particles: 160 },
-  medium: { dpr: 1.5, rays: 3, smallFish: false, seaweedSway: true, bubbles: 6, particles: 80 },
-  low: { dpr: 1, rays: 0, smallFish: false, seaweedSway: false, bubbles: 4, particles: 40 },
+  high: { rays: 3, minnows: true, sway: true, bubbles: 9, particles: 160, text: 3 },
+  medium: { rays: 2, minnows: true, sway: true, bubbles: 5, particles: 80, text: 2 },
+  low: { rays: 0, minnows: false, sway: false, bubbles: 3, particles: 40, text: 1 },
 };
 
+const R = Math.round;
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const easeOut = (t) => 1 - Math.pow(1 - clamp01(t), 3);
+const blink = (now, hz) => Math.floor(now * hz) % 2 === 0;
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+const hex = (c) => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
+
+function canvasOf(w, h) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, w);
+  c.height = Math.max(1, h);
+  return c;
+}
+
+// 色階 + 網點過渡，取代漸層
+function ditherBands(g, w, y0, y1, colors) {
+  const hgt = y1 - y0;
+  if (hgt <= 0) return;
+  const img = g.createImageData(w, hgt);
+  const rgb = colors.map(hex);
+  for (let y = 0; y < hgt; y++) {
+    const t = (y / hgt) * (colors.length - 1);
+    const i = Math.floor(t);
+    const f = clamp01((t - i - 0.3) / 0.4); // 只有交界附近才用網點
+    for (let x = 0; x < w; x++) {
+      const c = rgb[f > (BAYER[(y % 4) * 4 + (x % 4)] + 0.5) / 16 ? i + 1 : i];
+      const o = (y * w + x) * 4;
+      img.data[o] = c[0];
+      img.data[o + 1] = c[1];
+      img.data[o + 2] = c[2];
+      img.data[o + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, y0);
+}
 
 // 拔河時魚的水平位置由距離決定：距離 0 在碼頭邊，越遠越右邊
 export function fightX(d) {
@@ -50,10 +92,13 @@ export function fightX(d) {
 }
 
 export class Renderer {
-  constructor(canvas) {
+  // canvas：低解析度主畫布；fx：高解析度文字層（選單背景不需要）
+  constructor(canvas, fx = null) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
-    this.bg = document.createElement('canvas');
+    this.ctx = canvas.getContext('2d', { alpha: false });
+    this.fx = fx;
+    this.fctx = fx?.getContext('2d') || null;
+    this.fxDirty = false;
     this.level = 'high';
     this.q = QUALITY.high;
     this.lastTip = null;
@@ -64,165 +109,289 @@ export class Renderer {
     if (!QUALITY[level] || level === this.level) return;
     this.level = level;
     this.q = QUALITY[level];
-    this.resize();
+    this.resizeText();
+  }
+
+  // 重設畫布大小會順便清空內容
+  resizeText() {
+    if (!this.fx) return;
+    const dpr = Math.min(this.q.text, window.devicePixelRatio || 1);
+    this.fx.width = R(this.w * dpr);
+    this.fx.height = R(this.h * dpr);
+    this.fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.fxDirty = false;
   }
 
   resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, this.q.dpr);
-    const rect = this.canvas.getBoundingClientRect();
-    this.dpr = dpr;
-    this.w = rect.width || 1;
-    this.h = rect.height || 1;
-    this.canvas.width = Math.round(this.w * dpr);
-    this.canvas.height = Math.round(this.h * dpr);
-    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.sY = this.h * SURFACE;
-    this.bY = this.h * BOTTOM;
-    this.pierW = this.w * PIER;
-    this.deckY = this.sY - 16;
-    setSpriteScale(dpr);
+    const rect = this.canvas.parentElement.getBoundingClientRect();
+    const w = rect.width || 1;
+    const h = rect.height || 1;
+    if (w === this.w && h === this.h) return;
+    this.w = w;
+    this.h = h;
+    this.P = Math.max(2, R(Math.min(w / 195, h / 400)));
+    this.aw = Math.ceil(w / this.P);
+    this.ah = Math.ceil(h / this.P);
+    this.canvas.width = this.aw;
+    this.canvas.height = this.ah;
+    // 剛好整數倍放大，每個像素才會一樣大
+    this.canvas.style.width = `${this.aw * this.P}px`;
+    this.canvas.style.height = `${this.ah * this.P}px`;
+    this.ctx.imageSmoothingEnabled = false;
+    this.aS = R(this.ah * (h < 720 ? SURFACE_SHORT : SURFACE));
+    this.aB = R(this.ah * BOTTOM);
+    this.aP = R(this.aw * PIER);
+    this.aD = this.aS - 8;
+    this.bY = this.aB * this.P;
+    this.pierW = this.aP * this.P;
+    this.resizeText();
     this.buildBackground();
-    this.buildGradients();
+    this.buildFlora();
+    this.buildOverlays();
   }
 
-  toScreen(x, d) {
-    return [x * this.w, this.sY + d * (this.bY - this.sY)];
+  toArt(x, d) {
+    return [x * this.aw, this.aS + d * (this.aB - this.aS)];
   }
 
+  // CSS 像素 → 世界座標（給輸入用）
   toWorld(px, py) {
-    return [px / this.w, (py - this.sY) / (this.bY - this.sY)];
+    return [px / this.w, (py / this.P - this.aS) / (this.aB - this.aS)];
   }
 
-  waveY(px, now) {
-    return this.sY + Math.sin(px / 45 + now * 2) * 3 + Math.sin(px / 19 - now * 1.3) * 1.5;
+  waveY(x, now) {
+    const t = Math.floor(now * 10) / 10;
+    return this.aS + R(Math.sin(x / 22 + t * 2) * 1.6 + Math.sin(x / 9 - t * 1.3) * 0.8);
   }
 
   // ---------- 快取 ----------
 
   // 不會動的背景整張畫好存起來
   buildBackground() {
-    const { w, h, sY, bY } = this;
-    this.bg.width = Math.round(w * this.dpr);
-    this.bg.height = Math.round(h * this.dpr);
-    const c = this.bg.getContext('2d');
-    c.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    const { aw, ah, aS, aB, aD } = this;
+    this.bg = canvasOf(aw, ah);
+    const g = this.bg.getContext('2d');
+    ditherBands(g, aw, 0, aS + 4, SKY);
 
-    const sky = c.createLinearGradient(0, 0, 0, sY);
-    sky.addColorStop(0, '#6ec6ff');
-    sky.addColorStop(0.7, '#bfe8ff');
-    sky.addColorStop(1, '#fff1d6');
-    c.fillStyle = sky;
-    c.fillRect(0, 0, w, sY + 8);
     // 太陽
-    const sx = w * 0.82;
-    const sunY = sY * 0.32;
-    const glow = c.createRadialGradient(sx, sunY, 10, sx, sunY, 90);
-    glow.addColorStop(0, 'rgba(255,240,170,0.9)');
-    glow.addColorStop(1, 'rgba(255,240,170,0)');
-    c.fillStyle = glow;
-    c.fillRect(sx - 90, sunY - 90, 180, 180);
-    c.fillStyle = '#ffe066';
-    c.beginPath();
-    c.arc(sx, sunY, 22, 0, Math.PI * 2);
-    c.fill();
-    // 遠山
-    for (const hl of [{ color: '#9dd3c8', h: 0.22, f: 90, p: 0 }, { color: '#74bfa6', h: 0.13, f: 60, p: 2 }]) {
-      c.fillStyle = hl.color;
-      c.beginPath();
-      c.moveTo(0, sY + 5);
-      for (let x = 0; x <= w + 10; x += 10) c.lineTo(x, sY - sY * hl.h * (0.6 + 0.4 * Math.sin(x / hl.f + hl.p)));
-      c.lineTo(w, sY + 5);
-      c.fill();
+    const sx = R(aw * 0.82);
+    const sy = R(aS * 0.34);
+    for (let y = -13; y <= 13; y++) {
+      for (let x = -13; x <= 13; x++) {
+        const d = Math.hypot(x, y);
+        if (d < 9) g.fillStyle = d < 7 && x + y < 2 ? '#fff7c2' : PALETTE.y;
+        else if (d < 13 && (x + y) % 2 === 0) g.fillStyle = '#ffeeb0';
+        else continue;
+        g.fillRect(sx + x, sy + y, 1, 1);
+      }
     }
-    // 水體（水面那條會動的波浪帶每幀另外畫）
-    const water = c.createLinearGradient(0, sY, 0, bY);
-    water.addColorStop(0, '#4cc3ee');
-    water.addColorStop(0.5, '#1d8fcc');
-    water.addColorStop(1, '#0d4f86');
-    c.fillStyle = water;
-    c.fillRect(0, sY + 5, w, h - sY);
+
+    // 遠山、近山和樹
+    const far = (x) => R(aS * 0.24 * (0.62 + 0.38 * Math.sin(x / 38)) / 2) * 2;
+    const near = (x) => R(aS * 0.12 * (0.65 + 0.35 * Math.sin(x / 24 + 2)));
+    for (let x = 0; x < aw; x++) {
+      const f = far(Math.floor(x / 2) * 2);
+      g.fillStyle = '#8ec9c9';
+      g.fillRect(x, aS - f, 1, f + 4);
+      g.fillStyle = '#a9dcd6';
+      g.fillRect(x, aS - f, 1, 2);
+    }
+    for (let i = 0; i * 17 < aw; i++) {
+      const x = i * 17 + ((i * 7) % 9);
+      const t = pix(i % 3 === 1 ? 'pine' : 'tree');
+      g.drawImage(t, x, aS - near(x) - t.height + 3);
+    }
+    for (let x = 0; x < aw; x++) {
+      const n = near(x);
+      g.fillStyle = '#5cab5a';
+      g.fillRect(x, aS - n, 1, n + 4);
+      g.fillStyle = '#8bd46a';
+      g.fillRect(x, aS - n, 1, 2);
+      if ((x * 13) % 7 === 0) {
+        g.fillStyle = PALETTE.L;
+        g.fillRect(x, aS - n + 3 + ((x * 5) % 4), 2, 1);
+      }
+    }
+
+    // 水體（水面會動的波浪每幀另外畫）
+    ditherBands(g, aw, aS + 3, ah, WATER.concat(WATER[5], WATER[5]));
+
     // 碼頭木樁
-    c.fillStyle = '#6b4423';
-    for (const px of [0.05, 0.16]) c.fillRect(w * px - 5, this.deckY, 10, bY - this.deckY + 20);
+    for (const px of [0.05, 0.16]) {
+      const x = R(aw * px) - 3;
+      g.fillStyle = PALETTE.k;
+      g.fillRect(x - 1, aD, 8, aB - aD + 8);
+      g.fillStyle = PALETTE.n;
+      g.fillRect(x, aD, 6, aB - aD + 8);
+      g.fillStyle = PALETTE.m;
+      g.fillRect(x, aD, 2, aB - aD + 8);
+      g.fillStyle = PALETTE.N;
+      for (let y = aD + 6; y < aB; y += 11) g.fillRect(x + 2, y + (x % 5), 3, 1);
+      // 水面下的木樁染成藍色
+      g.fillStyle = 'rgba(27,85,150,0.45)';
+      g.fillRect(x - 1, aS + 3, 8, aB - aS + 8);
+    }
+
     // 沙地
-    const sand = c.createLinearGradient(0, bY - 10, 0, h);
-    sand.addColorStop(0, '#f2d49b');
-    sand.addColorStop(1, '#c99a5b');
-    c.fillStyle = sand;
-    c.beginPath();
-    c.moveTo(0, h);
-    for (let x = 0; x <= w + 10; x += 10) c.lineTo(x, bY + Math.sin(x / 37) * 6 + Math.sin(x / 11) * 2);
-    c.lineTo(w, h);
-    c.fill();
-    for (const d of DECOR) drawSprite(c, d.e, d.x * w, bY - d.s * 0.35, d.s);
+    const top = (x) => aB + R(Math.sin(x / 18) * 3 + Math.sin(x / 5));
+    const sand = canvasOf(aw, ah);
+    const sg = sand.getContext('2d');
+    ditherBands(sg, aw, aB - 5, ah, SAND);
+    for (let x = 0; x < aw; x++) {
+      const y = top(x);
+      g.drawImage(sand, x, y, 1, ah - y, x, y, 1, ah - y);
+      g.fillStyle = '#fff0c4';
+      g.fillRect(x, y, 1, 1);
+    }
+    for (let i = 0; i < aw; i++) {
+      g.fillStyle = i % 3 ? '#b98a52' : '#fff0c4';
+      g.fillRect((i * 37) % aw, aB + 6 + ((i * 53) % Math.max(1, ah - aB - 8)), 1 + (i % 2), 1);
+    }
+    for (const d of DECOR) {
+      const c = pix(d.n);
+      const x = R(d.x * aw);
+      g.drawImage(c, x - (c.width >> 1), top(x) - c.height + 4);
+    }
   }
 
-  // 每幀會用到、但形狀不變的漸層先建好
-  buildGradients() {
-    const { ctx, w, h } = this;
-    this.rayGrad = ctx.createLinearGradient(0, this.sY, 0, this.bY);
-    this.rayGrad.addColorStop(0, 'rgba(255,255,230,0.14)');
-    this.rayGrad.addColorStop(1, 'rgba(255,255,230,0)');
-    this.dangerGrad = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.max(w, h) * 0.75);
-    this.dangerGrad.addColorStop(0, 'rgba(255,40,40,0)');
-    this.dangerGrad.addColorStop(1, 'rgba(255,40,40,0.6)');
+  // 會擺動的水草和海草叢：預先畫 4 格，輪流貼
+  buildFlora() {
+    const { aw, aB, aS } = this;
+    const kelpTop = this.toArt(0, RULES.hideDepth - 0.08)[1];
+    this.floraY = R(kelpTop) - 8;
+    const hgt = aB - this.floraY + 6;
+    const base = hgt - 2;
+    const stalk = (g, x, len, phase, frame, wide, dark, light) => {
+      for (let y = 0; y < len; y++) {
+        const ox = R(Math.sin(y / 9 + phase + frame * (Math.PI / 2)) * 2.4 * (y / len));
+        g.fillStyle = dark;
+        g.fillRect(x + ox, base - y, wide, 1);
+        g.fillStyle = light;
+        g.fillRect(x + ox, base - y, Math.ceil(wide / 2), 1);
+        if (y > 4 && y % 6 < 3) {
+          const left = Math.floor(y / 6) % 2;
+          g.fillStyle = left ? light : dark;
+          g.fillRect(left ? x + ox - 2 : x + ox + wide, base - y, 2, 1);
+        }
+      }
+    };
+    this.weeds = [];
+    this.kelp = [];
+    for (let frame = 0; frame < 4; frame++) {
+      const w = canvasOf(aw, hgt);
+      const wg = w.getContext('2d');
+      WEEDS.forEach((sx, i) => {
+        const len = R(((aB - aS) * (0.14 + (i % 3) * 0.06)));
+        stalk(wg, R(sx * aw), len, i, frame, 3, PALETTE.d, PALETTE.L);
+        stalk(wg, R(sx * aw) + 6, R(len * 0.7), i + 2, frame, 3, PALETTE.L, PALETTE.l);
+      });
+      this.weeds.push(w);
+      const k = canvasOf(aw, hgt);
+      const kg = k.getContext('2d');
+      for (const [x0, x1] of RULES.hideZones) {
+        const a = R(x0 * aw);
+        const n = Math.max(4, R(((x1 - x0) * aw) / 5));
+        for (let layer = 0; layer < 2; layer++) {
+          for (let i = 0; i < n; i++) {
+            const len = hgt - 8 - ((i * 17 + layer * 11) % 26) - (layer ? 8 : 0);
+            stalk(kg, a + i * 5 + layer * 2, len, i * 1.3 + layer, frame, 4, layer ? '#2c8047' : '#1b4f40', layer ? '#4fae52' : '#2a6b48');
+          }
+        }
+      }
+      this.kelp.push(k);
+    }
+  }
+
+  // 光束、危險紅框、放射線：形狀固定，先畫好
+  buildOverlays() {
+    const { aw, ah, aS, aB } = this;
+    const rh = aB - aS;
+    this.ray = canvasOf(48, rh);
+    const rg = this.ray.getContext('2d');
+    for (let y = 0; y < rh; y += 4) {
+      rg.fillStyle = `rgba(255,255,230,${(0.16 * (1 - y / rh)).toFixed(3)})`;
+      rg.fillRect(R((y / rh) * 24), y, 12 + R((y / rh) * 10), 4);
+    }
+    this.danger = canvasOf(aw, ah);
+    const dg = this.danger.getContext('2d');
+    const depth = 22;
+    dg.fillStyle = '#ff3344';
+    for (let y = 0; y < ah; y++) {
+      for (let x = 0; x < aw; x++) {
+        const e = Math.min(x, y, aw - 1 - x, ah - 1 - y);
+        if (e < depth && 1 - e / depth > (BAYER[(y % 4) * 4 + (x % 4)] + 0.5) / 16) dg.fillRect(x, y, 1, 1);
+      }
+    }
+    this.burst = [0, 1, 2].map((s) => {
+      const c = canvasOf(aw, ah);
+      const g = c.getContext('2d');
+      for (let i = 0; i < 26; i++) {
+        const a = (i / 26) * Math.PI * 2 + ((s * 7 + i * 13) % 10) * 0.02;
+        const r0 = Math.min(aw, ah) * (0.36 + ((s + i * 3) % 5) * 0.04);
+        const r1 = Math.max(aw, ah);
+        pxLine(g, aw / 2 + Math.cos(a) * r0, ah / 2 + Math.sin(a) * r0, aw / 2 + Math.cos(a) * r1, ah / 2 + Math.sin(a) * r1, 2, '#fff');
+      }
+      return c;
+    });
   }
 
   // ---------- 主繪圖 ----------
 
   draw(v) {
-    const { ctx, w, h } = this;
+    const { ctx, aw, ah } = this;
     const r = v.round;
     const now = v.now;
-
-    // 鏡頭：震動 + 中魚特寫放大
     const cam = this.camera(v);
+    this.cam = cam;
     ctx.save();
-    ctx.translate(cam.fx + (v.shake?.x || 0), cam.fy + (v.shake?.y || 0));
-    ctx.scale(cam.zoom, cam.zoom);
-    ctx.translate(-cam.fx, -cam.fy);
-
-    // 震動或放大時邊緣會露出來，先把底色鋪滿
-    if (cam.zoom !== 1 || v.shake?.x) {
-      ctx.fillStyle = '#1d8fcc';
-      ctx.fillRect(-40, -40, w + 80, h + 80);
+    if (cam.zoom !== 1 || cam.sx || cam.sy) {
+      ctx.fillStyle = WATER[2];
+      ctx.fillRect(0, 0, aw, ah);
+      ctx.translate(cam.fx + cam.sx, cam.fy + cam.sy);
+      ctx.scale(cam.zoom, cam.zoom);
+      ctx.translate(-cam.fx, -cam.fy);
     }
-    ctx.drawImage(this.bg, 0, 0, w, h);
-    this.drawClouds(now);
-    this.drawWaterBand(now);
-    this.drawRays(now);
-    this.drawSeaweed(now);
-    this.drawAmbientBubbles(now);
-    if (this.q.smallFish) this.drawSmallFish(now, v.side === 'fisher');
 
+    ctx.drawImage(this.bg, 0, 0);
+    this.drawClouds(now);
+    this.drawWave(now);
+    this.drawRays(now);
+    this.drawFlora(this.weeds, now);
+    this.drawAmbientBubbles(now);
+    if (this.q.minnows) this.drawMinnows(now, v.side === 'fisher');
+
+    let scene = null;
     if (r) {
-      const scene = this.scene(v);
+      scene = this.scene(v);
       this.drawUnderwater(v, scene);
       this.drawParticles(v.particles, now, false);
-      this.drawSurfaceLine(now);
+      this.drawWaveTop(now);
       this.drawAbove(v, scene);
-      this.drawBubbles(v, scene);
     } else {
-      this.drawSurfaceLine(now);
-      this.drawDeck();
+      this.drawMenuActors(now);
     }
     if (v.joy) this.drawJoystick(v.joy);
     ctx.restore();
 
-    if (r) this.drawOverlay(v);
+    if (r) {
+      this.drawOverlay(v);
+      this.drawText(v, scene);
+    }
   }
 
   camera(v) {
     const r = v.round;
-    const cam = { zoom: 1, fx: this.w / 2, fy: this.h / 2 };
+    const P = this.P;
+    const cam = { zoom: 1, fx: R(this.aw / 2), fy: R(this.ah / 2), sx: R((v.shake?.x || 0) / P), sy: R((v.shake?.y || 0) / P) };
     if (r && r.phase === 'hooked') {
       const t = v.phaseT;
       const zin = easeOut(t / 0.35);
       const zout = easeOut((t - (RULES.hookedPause - 0.35)) / 0.35);
-      cam.zoom = 1 + 0.7 * zin * (1 - zout);
-      const [fx, fy] = this.toScreen(v.fishPos.x, v.fishPos.y);
-      cam.fx = fx;
-      cam.fy = fy;
+      // 一段一段放大，不做平滑縮放
+      cam.zoom = 1 + R(4 * zin * (1 - zout)) / 4;
+      const [fx, fy] = this.toArt(v.fishPos.x, v.fishPos.y);
+      cam.fx = R(fx);
+      cam.fy = R(fy);
     }
     return cam;
   }
@@ -232,65 +401,62 @@ export class Renderer {
     const r = v.round;
     const now = v.now;
     const s = { fish: null, fishOpts: {}, bobber: null, hook: null, lineTo: null, bend: 0.08, taut: false, slack: false };
-    const fishData = FISH[r.fish];
-    const size = r.fish === 'shark' ? 58 : 48;
     let fisherState = { state: 'idle', t: 0 };
+    const bob = blink(now, 2) ? 1 : 0;
 
     if (r.phase === 'lure') {
       const L = r.lure;
       if (L.bobber) {
-        const [bx] = this.toScreen(L.bobber.x, 0);
+        const bx = R(this.toArt(L.bobber.x, 0)[0]);
         const sy = this.waveY(bx, now);
         if (!L.bobber.landed) {
-          const tip = this.lastTip || [this.pierW + 60, this.deckY - 90];
+          const tip = this.lastTip || [this.aP + 30, this.aD - 45];
           const p = clamp01(1 - (L.bobber.landAt - r.clock) / RULES.castFlight);
-          s.bobber = { x: lerp(tip[0], bx, p), y: lerp(tip[1], sy, p) - Math.sin(p * Math.PI) * 90, dip: 0, flying: true };
+          s.bobber = { x: lerp(tip[0], bx, p), y: lerp(tip[1], sy, p) - Math.sin(p * Math.PI) * 45, dip: 0, flying: true };
         } else {
           const dip = bobberDip(r);
-          s.bobber = { x: bx, y: sy - 3 + dip * 12 + (dip ? Math.sin(now * 30) * 2 * dip : 0), dip };
+          s.bobber = { x: bx, y: sy + dip * 7 + (dip && blink(now, 15) ? 1 : 0), dip };
           const sink = easeOut((r.clock - L.bobber.landAt) / 0.5);
-          const [, hy] = this.toScreen(L.bobber.x, L.bobber.y * sink);
-          s.hook = { x: bx, y: hy + (dip ? dip * 6 : 0) };
+          s.hook = { x: bx, y: this.toArt(0, L.bobber.y * sink)[1] + dip * 3 };
           s.bend = 0.08 + dip * 0.25;
         }
         s.lineTo = [s.bobber.x, s.bobber.y];
       }
-      const [fx, fy] = this.toScreen(v.fishPos.x, v.fishPos.y);
-      s.fish = { x: fx, y: fy + Math.sin(now * 3) * 3, dir: v.fishPos.dir, size, rot: 0, scale: 1, wiggle: 0.12 };
+      const [fx, fy] = this.toArt(v.fishPos.x, v.fishPos.y);
+      s.fish = { x: fx, y: fy + bob, dir: v.fishPos.dir, rot: 0, scale: 1 };
       s.fishOpts.chomp = L.bite !== 'none';
       if (v.castT < 0.5) fisherState = { state: 'cast', t: v.castT };
       else if (v.flickT < 0.35) fisherState = { state: 'yank', t: v.flickT };
     } else if (r.phase === 'hooked') {
-      const [fx, fy] = this.toScreen(v.fishPos.x, v.fishPos.y);
-      const shake = 6;
-      s.fish = { x: fx + (Math.random() - 0.5) * shake, y: fy + (Math.random() - 0.5) * shake, dir: v.fishPos.dir, size: size * 1.15, rot: 0, scale: 1, wiggle: 0.5 };
-      s.fishOpts.hookedMark = true;
+      const [fx, fy] = this.toArt(v.fishPos.x, v.fishPos.y);
+      s.fish = { x: fx + R((Math.random() - 0.5) * 3), y: fy + R((Math.random() - 0.5) * 3), dir: v.fishPos.dir, rot: blink(now, 12) ? 0.4 : -0.4, scale: 1 };
+      s.fishOpts = { hookedMark: true, chomp: true, fast: true };
       s.lineTo = [fx, fy];
       s.bend = 0.9;
       s.taut = true;
       fisherState = { state: 'hooked', t: v.phaseT };
     } else if (r.phase === 'fight' && r.fight) {
       const f = r.fight;
-      const [fx, fy] = this.toScreen(v.fightPos.x, v.fightPos.y);
+      const [fx, fy] = this.toArt(v.fightPos.x, v.fightPos.y);
       const ratio = f.T / FISHERS[r.fisher].snapAt;
-      s.fish = { x: fx, y: fy, dir: 1, size, rot: Math.sin(now * 14) * 0.15, scale: 1, wiggle: 0.3 };
+      s.fish = { x: fx, y: fy, dir: 1, rot: f.fishRate > 2 && blink(now, 7) ? 0.4 : 0, scale: 1 };
+      s.fishOpts = { fast: f.fishRate > 1, big: r.clock < r.effects.puff, sweat: f.fishSt < 30 };
       if (f.dash && !f.dash.resolved) {
-        s.fish.wiggle = 0.6;
         const d = { right: [1, 0], left: [-1, 0], up: [0, -1], down: [0, 1] }[f.dash.dir];
         s.fishOpts.dash = { dx: d[0], dy: d[1] };
         s.fish.dir = d[0] < 0 ? -1 : 1;
+        s.fish.rot = d[1] * 0.8;
       }
-      s.fishOpts.angry = r.clock < r.effects.puff || !!s.fishOpts.dash;
-      s.fishOpts.sweat = f.fishSt < 30;
+      s.fishOpts.angry = s.fishOpts.big || !!s.fishOpts.dash;
       if (f.jump) {
         if (r.clock < f.jump.airAt) {
-          s.fish.x += Math.sin(now * 60) * 4;
+          s.fish.x += blink(now, 20) ? 2 : -2;
         } else {
           const p = clamp01((r.clock - f.jump.airAt) / RULES.jumpAir);
           const lift = Math.sin(p * Math.PI);
-          s.fish.y = lerp(fy, this.sY - 120, lift);
-          s.fish.rot = -0.8 + p * 1.6 + p * Math.PI * 2;
-          s.fish.scale = 1 + lift * 0.4;
+          s.fish.y = lerp(fy, this.aS - 58, lift);
+          s.fish.rot = p * Math.PI * 2;
+          s.fish.scale = lift > 0.6 ? 1.5 : 1;
           s.inAir = true;
         }
       }
@@ -302,60 +468,53 @@ export class Renderer {
       fisherState = { state: 'fight', t: v.phaseT, ratio, reeling: r.clock - f.lastReelAt < 0.3, react: v.react };
       // 光環強度：漁夫跟連擊有關，魚衝刺時變強
       s.fisherAura = Math.min(1, 0.25 + f.combo / 30);
-      s.fishAura = s.fishOpts.dash ? 1 : 0.35 + (1 - f.d / RULES.escapeDistance) * 0.2;
+      s.fishAura = s.fishOpts.dash ? 1 : 0.3 + f.dashGauge / 200;
     } else if (r.phase === 'over') {
-      fisherState = this.endScene(v, s, size);
+      fisherState = this.endScene(v, s);
     }
-    s.fishEmoji = fishData.emoji;
     s.fisherPose = fisherPose({ ...fisherState, now });
     return s;
   }
 
   // 結局動畫，回傳漁夫該擺的姿勢
-  endScene(v, s, size) {
+  endScene(v, s) {
     const r = v.round;
     const t = v.phaseT;
     const reason = r.result?.reason;
     const now = v.now;
-    let start;
-    if (r.fight) start = this.toScreen(v.fightPos.x, v.fightPos.y);
-    else start = this.toScreen(v.fishPos.x, v.fishPos.y);
-    const fish = { x: start[0], y: start[1], dir: r.fight ? 1 : v.fishPos.dir, size, rot: 0, scale: 1, wiggle: 0.15 };
+    const start = r.fight ? this.toArt(v.fightPos.x, v.fightPos.y) : this.toArt(v.fishPos.x, v.fishPos.y);
+    const fish = { x: start[0], y: start[1], dir: r.fight ? 1 : v.fishPos.dir, rot: 0, scale: 1 };
     s.fish = fish;
-    const fisherWon = r.result?.winner === 'fisher';
 
     if (reason === 'caught') {
       const p = easeOut(t / 1.1);
-      const tip = this.lastTip || [this.pierW + 60, this.deckY - 90];
-      fish.x = lerp(start[0], tip[0] + 10, p);
-      fish.y = lerp(start[1], this.deckY - 120, p) - Math.sin(p * Math.PI) * 80;
-      fish.rot = t < 1.1 ? t * 12 : Math.sin(now * 6) * 0.2;
-      fish.scale = 1 + p * 0.5;
-      s.fishOpts.sweat = true;
+      const tip = this.lastTip || [this.aP + 30, this.aD - 45];
+      fish.x = lerp(start[0], tip[0] + 8, p);
+      fish.y = lerp(start[1], this.aD - 62, p) - Math.sin(p * Math.PI) * 36;
+      fish.rot = t < 1.1 ? t * 12 : blink(now, 5) ? 0.4 : 0;
+      fish.scale = p > 0.5 ? 1.5 : 1;
+      s.fishOpts = { sweat: true, fast: true };
       s.lineTo = [fish.x, fish.y];
       s.taut = true;
       s.bend = 0.5 * (1 - p) + 0.2;
     } else if (reason === 'snap') {
-      fish.x = start[0] + t * this.w * 0.2;
-      fish.dir = 1;
-      fish.wiggle = 0.4;
+      fish.x = start[0] + t * this.aw * 0.2;
+      s.fishOpts.fast = true;
       s.brokenLine = clamp01(t / 0.4);
       s.bend = 0;
     } else if (reason === 'escape' || reason === 'timeout' || reason === 'unhook') {
-      fish.x = start[0] + t * this.w * 0.16;
-      fish.dir = 1;
-      fish.wiggle = 0.35;
+      fish.x = start[0] + t * this.aw * 0.16;
+      s.fishOpts.fast = true;
       s.brokenLine = 1;
     } else if (reason === 'starve') {
-      fish.y = lerp(start[1], this.sY + 8, easeOut(t / 2));
+      fish.y = lerp(start[1], this.aS + 6, easeOut(t / 2));
       fish.rot = Math.PI;
-      fish.wiggle = 0.02;
       s.dizzy = true;
     } else {
       // 吃光餌：打嗝
-      fish.scale = 1 + Math.max(0, Math.sin(t * 6)) * 0.15 * Math.max(0, 1 - t / 2);
+      fish.scale = t < 1.5 && blink(now, 3) ? 1.25 : 1;
     }
-    if (fisherWon) return { state: 'win', t };
+    if (r.result?.winner === 'fisher') return { state: 'win', t };
     if (reason === 'ate' || reason === 'nobait') return { state: 'slump', t };
     return { state: 'lose', t };
   }
@@ -363,380 +522,271 @@ export class Renderer {
   // ---------- 會動的背景 ----------
 
   drawClouds(now) {
-    const { ctx, w } = this;
-    ctx.fillStyle = 'rgba(255,255,255,0.92)';
-    ctx.beginPath();
-    for (const c of CLOUDS) {
-      const x = (((now * c.speed + c.off) % 1.3) - 0.15) * w;
-      const y = this.sY * c.y * 2;
-      for (const [dx, dy, rr] of [[0, 0, 18], [20, -8, 22], [42, 0, 17], [20, 6, 18]]) {
-        ctx.moveTo(x + dx * c.s + rr * c.s, y + dy * c.s);
-        ctx.arc(x + dx * c.s, y + dy * c.s, rr * c.s, 0, Math.PI * 2);
-      }
+    const c = pix('cloud');
+    for (const k of CLOUDS) {
+      const x = (((now * k.speed + k.off) % 1.4) - 0.2) * this.aw;
+      this.ctx.drawImage(c, R(x), R(this.aS * k.y));
     }
-    ctx.fill();
   }
 
-  // 水面那條波浪：從波浪線填到水體快取的上緣
-  drawWaterBand(now) {
-    const { ctx, w } = this;
-    ctx.fillStyle = '#4cc3ee';
-    ctx.beginPath();
-    ctx.moveTo(0, this.sY + 6);
-    for (let x = 0; x <= w + 12; x += 12) ctx.lineTo(x, this.waveY(x, now));
-    ctx.lineTo(w, this.sY + 6);
-    ctx.fill();
+  // 水面：從波浪線填到水體快取的上緣
+  drawWave(now) {
+    const { ctx, aw, aS } = this;
+    ctx.fillStyle = WATER[0];
+    for (let x = 0; x < aw; x += 3) {
+      const y = this.waveY(x, now);
+      ctx.fillRect(x, y, 3, aS + 4 - y);
+    }
+  }
+
+  drawWaveTop(now) {
+    const { ctx, aw } = this;
+    ctx.fillStyle = FOAM;
+    for (let x = 0; x < aw; x += 3) ctx.fillRect(x, this.waveY(x, now), 3, 1);
+    ctx.fillStyle = '#fff';
+    for (let i = 0; i < 6; i++) {
+      if (Math.floor(now * 4 + i * 1.7) % 4 > 1) continue;
+      const x = R(((i * 0.173 + now * 0.02) % 1) * aw);
+      ctx.fillRect(x, this.waveY(x, now) + 3, 5, 1);
+    }
   }
 
   drawRays(now) {
-    const n = this.q.rays;
-    if (!n) return;
-    const { ctx, w } = this;
-    ctx.fillStyle = this.rayGrad;
-    for (let i = 0; i < n; i++) {
-      const x = w * (0.15 + i * (0.8 / n)) + Math.sin(now * 0.4 + i) * 20;
-      ctx.globalAlpha = 0.6 + 0.4 * Math.sin(now * 0.8 + i * 1.7);
-      ctx.beginPath();
-      ctx.moveTo(x - 14, this.sY);
-      ctx.lineTo(x + 14, this.sY);
-      ctx.lineTo(x + 70, this.bY);
-      ctx.lineTo(x + 10, this.bY);
-      ctx.fill();
+    for (let i = 0; i < this.q.rays; i++) {
+      const x = this.aw * (0.18 + i * (0.8 / this.q.rays)) + Math.sin(now * 0.4 + i) * 8;
+      this.ctx.drawImage(this.ray, R(x), this.aS + 3);
     }
-    ctx.globalAlpha = 1;
   }
 
-  drawSeaweed(now) {
-    const { ctx, w } = this;
-    const sway = this.q.seaweedSway;
-    ctx.lineCap = 'round';
-    for (let k = 0; k < 2; k++) {
-      ctx.strokeStyle = k ? '#3fae5a' : '#2d8a46';
-      ctx.lineWidth = 6 - k * 2;
-      ctx.beginPath();
-      SEAWEED.forEach((sx, i) => {
-        const x0 = sx * w + k * 8;
-        const height = 50 + (i % 3) * 28;
-        const s = sway ? Math.sin(now * 1.4 + i + k) * 14 : 6;
-        ctx.moveTo(x0, this.bY + 6);
-        ctx.bezierCurveTo(x0 + s, this.bY - height * 0.4, x0 - s, this.bY - height * 0.7, x0 + s * 1.3, this.bY - height);
-      });
-      ctx.stroke();
-    }
+  drawFlora(frames, now) {
+    const f = this.q.sway ? Math.floor(now * 3) % 4 : 0;
+    this.ctx.drawImage(frames[f], 0, this.floraY);
   }
 
   drawAmbientBubbles(now) {
-    const { ctx, w } = this;
-    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
     for (let i = 0; i < this.q.bubbles; i++) {
       const p = (now * 0.07 + i * 0.137) % 1;
-      const x = ((i * 0.618) % 1) * w + Math.sin(now * 2 + i) * 6;
-      const y = lerp(this.bY, this.sY, p);
-      const rr = 2 + (i % 3);
-      ctx.moveTo(x + rr, y);
-      ctx.arc(x, y, rr, 0, Math.PI * 2);
+      const x = ((i * 0.618) % 1) * this.aw + Math.sin(now * 2 + i) * 3;
+      this.drawBubble(x, lerp(this.aB, this.aS + 6, p), 1 + (i % 3));
     }
-    ctx.stroke();
   }
 
-  drawSmallFish(now, murky) {
-    const { ctx, w } = this;
-    for (const f of SMALL_FISH) {
-      const x = (((now * f.speed + f.off) % 1.4) - 0.2) * w;
-      const [, y] = this.toScreen(0, f.y + Math.sin(now + f.off * 10) * 0.03);
-      ctx.fillStyle = murky ? 'rgba(10,30,60,0.35)' : f.color;
-      ctx.beginPath();
-      ctx.ellipse(x, y, f.size * 1.6, f.size, 0, 0, Math.PI * 2);
-      ctx.moveTo(x - f.size * 1.4, y);
-      ctx.lineTo(x - f.size * 2.6, y - f.size);
-      ctx.lineTo(x - f.size * 2.6, y + f.size);
-      ctx.fill();
+  drawBubble(x, y, size) {
+    const { ctx } = this;
+    x = R(x);
+    y = R(y);
+    ctx.fillStyle = '#bff0ff';
+    if (size <= 1) {
+      ctx.fillRect(x, y, 2, 2);
+      return;
     }
+    const s = Math.min(3, R(size));
+    ctx.fillRect(x, y - s, s, 1);
+    ctx.fillRect(x, y + s - 1, s, 1);
+    ctx.fillRect(x - 1, y - s + 1, 1, s * 2 - 2);
+    ctx.fillRect(x + s, y - s + 1, 1, s * 2 - 2);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(x, y - s + 1, 1, 1);
+  }
+
+  drawMinnows(now, murky) {
+    for (const f of MINNOWS) {
+      const x = (((now * f.speed + f.off) % 1.4) - 0.2) * this.aw;
+      const [, y] = this.toArt(0, f.y + Math.sin(now + f.off * 10) * 0.03);
+      this.ctx.drawImage(pix(f.n, '0', murky ? '#14406b' : undefined), R(x), R(y));
+    }
+  }
+
+  // 選單背景：魚群悠哉游，漁夫在碼頭上等
+  drawMenuActors(now) {
+    const { ctx, aw } = this;
+    ['carp', 'puffer', 'shark', 'octopus'].forEach((id, i) => {
+      const span = 1.5;
+      const right = i % 2 === 0;
+      const p = ((now * (0.035 + i * 0.006) + i * 0.41) % span) / span;
+      const x = (right ? p * 1.4 - 0.2 : 1.2 - p * 1.4) * aw;
+      const [, y] = this.toArt(0, 0.2 + i * 0.2 + Math.sin(now * 0.8 + i) * 0.03);
+      drawFishChar(ctx, id, { x, y, dir: right ? 1 : -1, rot: 0, scale: 1 }, now);
+    });
+    this.drawFlora(this.kelp, now);
+    this.drawWaveTop(now);
+    this.drawDeck();
+    const body = drawFisherman(ctx, FISHERS.oldman.look, fisherPose({ state: 'idle', now }), R(this.aP * 0.55), this.aD, now);
+    const bx = R(aw * 0.62);
+    const by = this.waveY(bx, now);
+    const rod = this.drawRod(body.grip, -0.85, 0.08, [bx, by]);
+    pxCurve(ctx, rod.tip, [(rod.tip[0] + bx) / 2, (rod.tip[1] + by) / 2 + 12], [bx, by - 4], 1, '#fff');
+    ctx.drawImage(pix('bobber'), bx - 3, by - 6);
   }
 
   // ---------- 水下 ----------
 
   drawUnderwater(v, s) {
-    const { ctx } = this;
+    const { ctx, aw } = this;
     const r = v.round;
+    const now = v.now;
     const isFish = v.side === 'fish';
     const fishData = FISH[r.fish];
 
     // 浮標到魚鉤的線、魚鉤、蚯蚓
     if (s.hook && s.bobber) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(s.bobber.x, s.bobber.y + 6);
-      ctx.lineTo(s.hook.x, s.hook.y);
-      ctx.stroke();
-      this.drawHook(s.hook.x, s.hook.y, v.now);
-      if (isFish && r.lure.bobber?.landed) {
-        ctx.setLineDash([6, 6]);
-        ctx.strokeStyle = v.inRange ? 'rgba(130,255,150,0.95)' : 'rgba(255,255,255,0.45)';
-        ctx.lineWidth = v.inRange ? 3 : 2;
-        ctx.beginPath();
-        ctx.ellipse(s.hook.x, s.hook.y, fishData.biteRange * this.w, fishData.biteRange * (this.bY - this.sY), 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
+      const hx = R(s.hook.x);
+      const hy = R(s.hook.y);
+      ctx.fillStyle = '#e6f6ff';
+      ctx.fillRect(hx, R(s.bobber.y), 1, Math.max(1, hy - R(s.bobber.y)));
+      ctx.drawImage(pix('hook'), hx - 3, hy - 1);
+      ctx.drawImage(pix(blink(now, 5) ? 'worm0' : 'worm1'), hx - 4, hy + 4);
+      if (isFish) {
+        const on = v.inRange;
+        pxRing(ctx, hx, hy, fishData.biteRange * aw, fishData.biteRange * (this.aB - this.aS), on ? PALETTE.l : '#fff', { size: on ? 2 : 1, gap: on ? 2.5 : 4, spin: (now * 2) % 1 });
       }
     }
 
     const murky = !isFish && (r.phase === 'lure' || (r.phase === 'over' && !r.fight && r.result?.reason !== 'starve'));
     if (!isFish) {
       // 漁夫看不清水下：蓋一層混濁
-      ctx.fillStyle = murky ? 'rgba(6,28,52,0.62)' : 'rgba(6,28,52,0.2)';
-      ctx.fillRect(0, this.sY + 4, this.w, this.bY - this.sY - 6);
+      ctx.fillStyle = murky ? 'rgba(12,32,66,0.62)' : 'rgba(12,32,66,0.16)';
+      ctx.fillRect(0, this.aS + 3, aw, this.aB - this.aS - 4);
     }
 
     if (r.phase === 'lure') this.drawLureExtras(v, murky);
     if (!s.fish) return;
+    const { x, y } = s.fish;
     const sonar = r.clock < r.effects.sonar && r.phase === 'lure';
     const hidden = r.phase === 'lure' && inSeaweed(v.fishPos);
     if (murky && !sonar) {
       // 躲在海草叢裡：漁夫連魚影都看不到
-      const alpha = hidden ? 0 : fishData.shadow + FISHERS[r.fisher].shadowBonus;
-      const k = r.fish === 'shark' ? 1.6 : 1;
-      ctx.fillStyle = `rgba(0,10,25,${alpha + 0.1})`;
-      ctx.beginPath();
-      ctx.ellipse(s.fish.x, s.fish.y, 24 * k, 11 * k, 0, 0, Math.PI * 2);
-      ctx.fill();
+      if (!hidden) {
+        const k = r.fish === 'shark' ? 1.6 : 1;
+        ctx.fillStyle = `rgba(3,8,24,${fishData.shadow + FISHERS[r.fisher].shadowBonus + 0.14})`;
+        for (let i = -5; i <= 5; i++) {
+          const half = R(Math.sqrt(1 - (i / 5.6) ** 2) * 12 * k);
+          ctx.fillRect(R(x) - half, R(y) + i, half * 2, 1);
+        }
+      }
     } else {
-      if (sonar) {
-        ctx.lineWidth = 3;
-        for (let i = 0; i < 2; i++) {
-          const rr = 20 + ((v.now * 70 + i * 35) % 70);
-          ctx.strokeStyle = `rgba(90,255,140,${1 - rr / 90})`;
-          ctx.beginPath();
-          ctx.arc(s.fish.x, s.fish.y, rr, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-      }
-      if (isFish && v.inRange && r.phase === 'lure') {
-        ctx.fillStyle = 'rgba(255,255,180,0.25)';
-        ctx.beginPath();
-        ctx.arc(s.fish.x, s.fish.y, 40, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      if (sonar) for (let i = 0; i < 2; i++) pxRing(ctx, x, y, 12 + ((now * 36 + i * 18) % 36), 12 + ((now * 36 + i * 18) % 36), '#5affa0', { size: 2, gap: 1.6 });
       // 在水面以上的魚（跳躍、被釣起來）留給 drawAbove 畫
-      if (!s.inAir && s.fish.y >= this.sY) {
-        if (s.fishAura) drawAura(ctx, s.fish.x, s.fish.y + s.fish.size * 0.45, s.fish.size * 1.5, s.fish.size * 1.4, ['#ff5a1f', '#ffe066'], s.fishAura, v.now, this.level === 'low');
-        if (v.ready?.fish) drawReadyRing(ctx, s.fish.x, s.fish.y, s.fish.size * 0.75, '#ffb347', v.now);
-        drawFishChar(ctx, s.fishEmoji, s.fish, v.now, isFish || r.phase !== 'lure' ? s.fishOpts : {});
+      if (!s.inAir && y >= this.aS) {
+        if (s.fishAura) drawAura(ctx, x, y + 6, 46, 44, [PALETTE.r, PALETTE.Y], s.fishAura, now, this.level === 'low');
+        if (v.ready?.fish) drawReadyRing(ctx, x, y, 21, PALETTE.Y, now);
+        drawFishChar(ctx, r.fish, s.fish, now, isFish || r.phase !== 'lure' ? s.fishOpts : {});
       }
     }
-    if (isFrozen(r) && r.phase !== 'over') drawSprite(ctx, '🍚', s.fish.x, s.fish.y - 38, 26);
-    if (s.dizzy) drawSprite(ctx, '💫', s.fish.x, s.fish.y - 30 + Math.sin(v.now * 5) * 3, 26);
-    this.drawKelp(v.now, isFish);
-    if (r.phase === 'lure' && isFish && hidden) drawSprite(ctx, '🙈', s.fish.x + 18, s.fish.y - 26, 18);
-  }
+    if (isFrozen(r) && r.phase !== 'over') ctx.drawImage(iconCanvas('rice'), R(x) - 7, R(y) - 26);
+    if (s.dizzy) ctx.drawImage(iconCanvas('dizzy'), R(x) - 7, R(y) - 26 + (blink(now, 4) ? 1 : 0));
 
-  // 海草叢（魚可以躲進去）：畫在魚的前面，所以魚躲進去會被蓋住
-  drawKelp(now, isFish) {
-    const { ctx } = this;
-    const [, top] = this.toScreen(0, RULES.hideDepth - 0.08);
-    const sway = this.q.seaweedSway;
-    ctx.lineCap = 'round';
-    ctx.globalAlpha = isFish ? 0.75 : 0.95;
-    for (const [x0, x1] of RULES.hideZones) {
-      for (let k = 0; k < 2; k++) {
-        ctx.strokeStyle = k ? '#2f9e4f' : '#1f7a3a';
-        ctx.lineWidth = k ? 5 : 8;
-        ctx.beginPath();
-        const n = 7;
-        for (let i = 0; i < n; i++) {
-          const x = (x0 + ((x1 - x0) * (i + 0.5 + k * 0.4)) / n) * this.w;
-          const hgt = this.bY - top + ((i * 13) % 20);
-          const s2 = sway ? Math.sin(now * 1.2 + i + k * 2) * 10 : 5;
-          ctx.moveTo(x, this.bY + 8);
-          ctx.bezierCurveTo(x + s2, this.bY - hgt * 0.35, x - s2, this.bY - hgt * 0.7, x + s2 * 1.4, this.bY - hgt);
-        }
-        ctx.stroke();
-      }
-    }
+    // 海草叢畫在魚前面，躲進去會被蓋住
+    ctx.globalAlpha = isFish ? 0.78 : 1;
+    this.drawFlora(this.kelp, now);
     ctx.globalAlpha = 1;
+    if (isFish && hidden) ctx.drawImage(iconCanvas('hidden'), R(x) - 7, R(y) - 24);
   }
 
   // 等魚階段的小蝦和聲納
   drawLureExtras(v, murky) {
-    const { ctx } = this;
+    const { ctx, aw } = this;
     const r = v.round;
     const L = r.lure;
+    const now = v.now;
     if (L.shrimp) {
-      const [x, y] = this.toScreen(L.shrimp.x, L.shrimp.y);
-      const left = L.shrimp.until - r.clock;
-      ctx.globalAlpha = (murky ? 0.55 : 1) * (left < 1.5 ? 0.5 + 0.5 * Math.sin(v.now * 20) : 1);
-      drawSprite(ctx, '🦐', x + Math.sin(v.now * 3) * 4, y + Math.sin(v.now * 2.3) * 3, 26);
-      ctx.globalAlpha = 1;
+      const [x, y] = this.toArt(L.shrimp.x, L.shrimp.y);
+      const leaving = L.shrimp.until - r.clock < 1.5;
+      if (!leaving || blink(now, 8)) {
+        ctx.globalAlpha = murky ? 0.6 : 1;
+        ctx.drawImage(pix('shrimp'), R(x) - 7, R(y) - 5 + (blink(now, 3) ? 1 : 0));
+        ctx.globalAlpha = 1;
+      }
     }
     const ping = L.ping;
     if (!ping) return;
     const age = r.clock - ping.at;
     if (age < 0 || age > RULES.pingShow + 0.6) return;
     // 從碼頭發出的掃描波
-    const ox = this.pierW;
-    const oy = this.sY + 10;
-    const rad = age * this.w * 2.2;
-    if (rad < this.w * 1.4) {
-      ctx.strokeStyle = `rgba(90,255,160,${Math.max(0, 0.8 - age)})`;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(ox, oy, rad, -Math.PI / 2, Math.PI / 2);
-      ctx.stroke();
-    }
-    if (v.side === 'fisher' && age < RULES.pingShow) {
-      const [x, y] = this.toScreen(ping.x, ping.y);
-      if (ping.found) {
-        ctx.strokeStyle = 'rgba(90,255,160,0.95)';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(x, y, 30 + Math.sin(v.now * 12) * 4, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.globalAlpha = 0.85;
-        drawSprite(ctx, FISH[r.fish].emoji, x, y, r.fish === 'shark' ? 54 : 44);
-        ctx.globalAlpha = 1;
+    const rad = age * aw * 2.2;
+    if (rad < aw * 1.4) {
+      for (let i = 0; i < 2; i++) {
+        if (rad > i * 8) pxRing(ctx, this.aP, this.aS + 5, rad - i * 8, rad - i * 8, i ? '#2fae7a' : '#5affa0', { size: 2, gap: 1.4, from: 0, to: Math.PI / 2 });
       }
     }
-  }
-
-  drawHook(x, y, now) {
-    const { ctx } = this;
-    ctx.strokeStyle = '#d9dde3';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x, y + 12);
-    ctx.arc(x - 5, y + 12, 5, 0, Math.PI, false);
-    ctx.stroke();
-    // 扭來扭去的蚯蚓
-    ctx.strokeStyle = '#ff7aa2';
-    ctx.lineWidth = 4;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    for (let i = 0; i <= 8; i++) {
-      const t = i / 8;
-      const px = x - 6 + Math.sin(now * 6 + t * 6) * 4;
-      const py = y + 4 + t * 18;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+    if (v.side === 'fisher' && age < RULES.pingShow && ping.found) {
+      const [x, y] = this.toArt(ping.x, ping.y);
+      pxRing(ctx, x, y, 19, 19, '#5affa0', { size: 2, gap: 1.5, spin: (now * 4) % 1 });
+      drawFishChar(ctx, r.fish, { x, y, dir: r.fishPos.dir, rot: 0, scale: 1 }, now);
     }
-    ctx.stroke();
-  }
-
-  drawSurfaceLine(now) {
-    const { ctx, w } = this;
-    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    for (let x = 0; x <= w + 12; x += 12) {
-      const y = this.waveY(x, now);
-      if (x === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-    // 水面閃光
-    ctx.fillStyle = 'rgba(255,255,255,0.8)';
-    for (let i = 0; i < 6; i++) {
-      const x = ((i * 0.173 + now * 0.02) % 1) * w;
-      ctx.globalAlpha = Math.max(0, Math.sin(now * 3 + i * 2));
-      ctx.fillRect(x, this.waveY(x, now) + 4, 10, 2);
-    }
-    ctx.globalAlpha = 1;
   }
 
   // ---------- 水面以上 ----------
 
   drawDeck() {
+    const { ctx, aD, aP } = this;
+    const w = aP + 3;
+    ctx.fillStyle = PALETTE.k;
+    ctx.fillRect(0, aD - 1, w + 1, 9);
+    ctx.fillStyle = PALETTE.n;
+    ctx.fillRect(0, aD, w, 7);
+    ctx.fillStyle = PALETTE.M;
+    ctx.fillRect(0, aD, w, 2);
+    ctx.fillStyle = PALETTE.m;
+    ctx.fillRect(0, aD + 2, w, 2);
+    ctx.fillStyle = PALETTE.N;
+    for (let x = 8; x < w; x += 9) ctx.fillRect(x, aD, 1, 7);
+  }
+
+  drawRod(base, angle, bend, target) {
+    const rod = this.rodGeom(base, angle, bend, target);
+    this.lastTip = rod.tip;
     const { ctx } = this;
-    ctx.fillStyle = '#8b5a2b';
-    ctx.fillRect(0, this.deckY, this.pierW + 6, 12);
-    ctx.fillStyle = '#a8713d';
-    ctx.fillRect(0, this.deckY, this.pierW + 6, 4);
-    ctx.strokeStyle = 'rgba(60,30,10,0.4)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let x = 14; x < this.pierW; x += 18) {
-      ctx.moveTo(x, this.deckY);
-      ctx.lineTo(x, this.deckY + 12);
-    }
-    ctx.stroke();
+    pxCurve(ctx, rod.base, rod.ctrl, rod.tip, 3, PALETTE.k);
+    pxCurve(ctx, rod.base, rod.ctrl, rod.tip, 1, PALETTE.M);
+    ctx.fillStyle = PALETTE.k;
+    ctx.fillRect(R(rod.base[0]), R(rod.base[1]) + 1, 5, 5);
+    ctx.fillStyle = PALETTE.g;
+    ctx.fillRect(R(rod.base[0]) + 1, R(rod.base[1]) + 2, 3, 3);
+    return rod;
   }
 
   drawAbove(v, s) {
     const { ctx } = this;
     const r = v.round;
-    const fisher = FISHERS[r.fisher];
     const now = v.now;
     // 跳出水面 / 被釣起來的魚
-    if (s.fish && (s.inAir || s.fish.y < this.sY)) {
-      drawFishChar(ctx, s.fishEmoji, s.fish, now, s.fishOpts);
-    }
+    if (s.fish && (s.inAir || s.fish.y < this.aS)) drawFishChar(ctx, r.fish, s.fish, now, s.fishOpts);
 
     this.drawDeck();
-    const fx = this.pierW * 0.55;
-    if (s.fisherAura) drawAura(ctx, fx, this.deckY, 70, 120, ['#2f8fff', '#c6f0ff'], s.fisherAura, now, this.level === 'low');
-    if (v.ready?.fisher) drawReadyRing(ctx, fx, this.deckY - 40, 40, '#8e5cf7', now);
-    // 漁夫放大 1.25 倍畫，以腳底為中心縮放
-    const scale = 1.25;
-    ctx.save();
-    ctx.translate(fx, this.deckY);
-    ctx.scale(scale, scale);
-    const local = drawFisherman(ctx, fisher.look, s.fisherPose, 0, 0, now);
-    ctx.restore();
-    const toWorld = (p) => [fx + p[0] * scale, this.deckY + p[1] * scale];
-    const body = { grip: toWorld(local.grip), head: toWorld(local.head) };
+    const fx = R(this.aP * 0.55);
+    if (s.fisherAura) drawAura(ctx, fx, this.aD - 7, 40, 62, [PALETTE.b, PALETTE.c], s.fisherAura, now, this.level === 'low');
+    if (v.ready?.fisher) drawReadyRing(ctx, fx, this.aD - 22, 24, PALETTE.v, now);
+    const body = drawFisherman(ctx, FISHERS[r.fisher].look, s.fisherPose, fx, this.aD, now);
     this.fisherHead = body.head;
-
-    const rod = this.rodGeom(body.grip, s.fisherPose.rodAngle, s.bend, s.lineTo);
-    this.lastTip = rod.tip;
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#5a3a1a';
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(...rod.base);
-    ctx.quadraticCurveTo(...rod.ctrl, ...rod.tip);
-    ctx.stroke();
-    ctx.strokeStyle = '#c98b4a';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = '#444';
-    ctx.beginPath();
-    ctx.arc(rod.base[0] + 4, rod.base[1] + 3, 4.5, 0, Math.PI * 2);
-    ctx.fill();
+    const rod = this.drawRod(body.grip, s.fisherPose.rodAngle, s.bend, s.lineTo);
 
     // 竿尖到浮標 / 魚的魚線
     if (s.lineTo && !s.brokenLine) {
-      let color = 'rgba(255,255,255,0.85)';
-      if (s.ratio !== undefined) color = s.slack ? 'rgba(255,255,255,0.6)' : s.ratio > 0.85 ? '#ff4d4f' : s.ratio > 0.6 ? '#ffd84d' : '#ffffff';
-      ctx.strokeStyle = color;
-      ctx.lineWidth = s.taut ? 2 : 1.5;
-      ctx.beginPath();
-      ctx.moveTo(...rod.tip);
-      const mx = (rod.tip[0] + s.lineTo[0]) / 2;
-      const my = (rod.tip[1] + s.lineTo[1]) / 2;
-      const sag = s.taut ? 0 : s.slack ? 70 : 25;
-      const jitter = s.ratio > 0.85 ? (Math.random() - 0.5) * 6 : 0;
-      ctx.quadraticCurveTo(mx + jitter, my + sag + jitter, s.lineTo[0], s.lineTo[1]);
-      ctx.stroke();
+      const hot = s.ratio !== undefined && !s.slack;
+      const color = hot && s.ratio > 0.85 ? (blink(now, 10) ? '#ff3344' : '#fff') : hot && s.ratio > 0.6 ? PALETTE.y : '#fff';
+      const sag = s.taut ? 0 : s.slack ? 34 : 12;
+      const jitter = s.ratio > 0.85 ? R((Math.random() - 0.5) * 4) : 0;
+      const mid = [(rod.tip[0] + s.lineTo[0]) / 2 + jitter, (rod.tip[1] + s.lineTo[1]) / 2 + sag + jitter];
+      pxCurve(ctx, rod.tip, mid, s.lineTo, 1, color);
     } else if (s.brokenLine) {
       // 斷線：剩一小段線在竿尖晃
-      const len = 60 * (1 - s.brokenLine * 0.5);
-      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(...rod.tip);
-      ctx.quadraticCurveTo(rod.tip[0] + 10, rod.tip[1] + len * 0.6, rod.tip[0] + Math.sin(now * 4) * 8, rod.tip[1] + len);
-      ctx.stroke();
+      const len = 30 * (1 - s.brokenLine * 0.5);
+      pxCurve(ctx, rod.tip, [rod.tip[0] + 5, rod.tip[1] + len * 0.6], [rod.tip[0] + Math.sin(now * 4) * 4, rod.tip[1] + len], 1, '#fff');
     }
 
-    if (s.bobber && r.phase === 'lure') this.drawBobber(s.bobber.x, s.bobber.y, 1 - s.bobber.dip * 0.35);
+    if (s.bobber && r.phase === 'lure') {
+      const c = pix('bobber');
+      const y = R(s.bobber.y);
+      // 沉下去時，水面以下的部分看不到
+      const show = s.bobber.flying ? c.height : Math.max(2, c.height - R(s.bobber.dip * 6));
+      ctx.drawImage(c, 0, 0, c.width, show, R(s.bobber.x) - 3, y - 6, c.width, show);
+    }
   }
 
   // 釣竿：根部在漁夫手上，往 angle 方向伸出；有拉力時往目標彎
   rodGeom(base, angle, bend, target) {
-    const L = Math.min(this.w * 0.3, 130);
+    const L = Math.min(this.aw * 0.3, 62);
     const straight = [base[0] + Math.cos(angle) * L, base[1] + Math.sin(angle) * L];
     let tip = straight;
     const b = clamp01(bend) * 0.7;
@@ -746,104 +796,51 @@ export class Renderer {
       const dl = Math.hypot(dx, dy) || 1;
       const toward = [base[0] + (dx / dl) * L * 0.9, base[1] + (dy / dl) * L * 0.9];
       tip = [lerp(straight[0], toward[0], b), lerp(straight[1], toward[1], b)];
-      if (bend > 0.85) {
-        tip[0] += (Math.random() - 0.5) * 3;
-        tip[1] += (Math.random() - 0.5) * 3;
-      }
+      if (bend > 0.85) tip = [tip[0] + (Math.random() - 0.5) * 2, tip[1] + (Math.random() - 0.5) * 2];
     }
     const ctrl = [base[0] + Math.cos(angle) * L * 0.55, base[1] + Math.sin(angle) * L * 0.55];
     return { base, tip, ctrl };
   }
 
-  drawBobber(x, y, scale) {
-    const { ctx } = this;
-    const s = 9 * scale;
-    ctx.fillStyle = '#fff';
-    ctx.beginPath();
-    ctx.arc(x, y, s, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ff4d4f';
-    ctx.beginPath();
-    ctx.arc(x, y, s, Math.PI, 0);
-    ctx.fill();
-    ctx.fillStyle = '#333';
-    ctx.fillRect(x - 1, y - s - 6, 2, 6);
-  }
-
-  // 角色喊話泡泡
-  drawBubbles(v, s) {
-    if (!v.bubbles) return;
-    for (const b of v.bubbles) {
-      const age = v.now - b.t0;
-      if (age < 0 || age > 1.8) continue;
-      const alpha = age < 1.4 ? 1 : 1 - (age - 1.4) / 0.4;
-      if (b.who === 'fisher' && this.fisherHead) {
-        drawBubble(this.ctx, b.text, this.fisherHead[0] + 20, this.fisherHead[1] - 14, alpha, '#1f6fb2');
-      } else if (b.who === 'fish' && s.fish) {
-        drawBubble(this.ctx, b.text, s.fish.x, s.fish.y - s.fish.size * 0.6, alpha, '#d35400');
-      }
-    }
-  }
-
   // ---------- 粒子 ----------
 
   drawParticles(list, now, screen) {
-    const { ctx } = this;
+    const { ctx, P } = this;
     for (const p of list) {
-      if (!!p.screen !== screen) continue;
+      if (!!p.screen !== screen || p.kind === 'text') continue;
       const age = now - p.t0;
       const k = age / p.dur;
       if (k < 0 || k > 1) continue;
       if (p.kind === 'ripple') {
-        const x = p.x * this.w;
+        const x = R(p.x * this.aw);
         const y = this.waveY(x, now);
-        const rr = 6 + k * p.size;
-        ctx.strokeStyle = `rgba(255,255,255,${(1 - k) * p.alpha})`;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.ellipse(x, y, rr, rr * 0.25, 0, 0, Math.PI * 2);
-        ctx.stroke();
+        const rr = R(3 + (k * p.size) / P);
+        const len = Math.max(1, R((1 - k) * 7));
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(x - rr - len, y, len, 1);
+        ctx.fillRect(x + rr, y, len, 1);
+        if (k < 0.6) {
+          ctx.fillRect(x - rr + 2, y + 2, len, 1);
+          ctx.fillRect(x + rr - 2 - len, y + 2, len, 1);
+        }
       } else if (p.kind === 'bubble') {
-        const [x0, y0] = this.toScreen(p.x, p.y);
-        const y = y0 - age * 70;
-        if (y < this.sY + 4) continue;
-        ctx.strokeStyle = `rgba(255,255,255,${0.9 * (1 - k)})`;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(x0 + Math.sin(age * 8 + p.x * 50) * 4, y, p.size, 0, Math.PI * 2);
-        ctx.stroke();
+        const [x0, y0] = this.toArt(p.x, p.y);
+        const y = y0 - age * 35;
+        if (y > this.aS + 4) this.drawBubble(x0 + Math.sin(age * 8 + p.x * 50) * 2, y, p.size / 1.6);
       } else if (p.kind === 'drop') {
-        const x = p.x * this.w + p.vx * age * 60;
-        const y = this.waveY(p.x * this.w, now) + p.vy * age * 60 + 260 * age * age;
-        ctx.fillStyle = `rgba(220,245,255,${1 - k})`;
-        ctx.beginPath();
-        ctx.arc(x, y, p.size || 3, 0, Math.PI * 2);
-        ctx.fill();
+        const x0 = p.x * this.aw;
+        const x = x0 + (p.vx * age * 60) / P;
+        const y = this.waveY(x0, now) + (p.vy * age * 60 + 260 * age * age) / P;
+        const s = k > 0.6 ? 1 : 2;
+        ctx.fillStyle = k < 0.4 ? '#fff' : PALETTE.c;
+        ctx.fillRect(R(x), R(y), s, s);
       } else if (p.kind === 'confetti') {
-        const x = p.px + p.vx * age;
-        const y = p.py + p.vy * age + 300 * age * age;
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(age * p.spin);
+        const x = (p.px + p.vx * age) / P;
+        const y = (p.py + p.vy * age + 300 * age * age) / P;
+        if (k > 0.8 && blink(now, 12)) continue;
+        const flat = Math.floor(age * Math.abs(p.spin)) % 2;
         ctx.fillStyle = p.color;
-        ctx.globalAlpha = 1 - k * k;
-        ctx.fillRect(-4, -2, 8, 4);
-        ctx.restore();
-      } else if (p.kind === 'text') {
-        const [x, y] = p.screen ? [p.px, p.py] : this.toScreen(p.x, p.y);
-        // pop：一出現先放大再縮回
-        const pop = p.pop ? 1 + 0.8 * Math.max(0, 1 - age / 0.15) : 1;
-        ctx.font = `900 ${Math.round(p.size * pop)}px sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.globalAlpha = 1 - k * k;
-        ctx.lineWidth = 5;
-        ctx.strokeStyle = 'rgba(20,35,60,0.7)';
-        const ty = y - k * (p.rise ?? 50);
-        ctx.strokeText(p.text, x, ty);
-        ctx.fillStyle = p.color || '#fff';
-        ctx.fillText(p.text, x, ty);
-        ctx.globalAlpha = 1;
+        ctx.fillRect(R(x), R(y), flat ? 3 : 2, flat ? 1 : 3);
       }
     }
   }
@@ -851,31 +848,15 @@ export class Renderer {
   // ---------- 鏡頭外的特效 ----------
 
   drawOverlay(v) {
-    const { ctx, w, h } = this;
+    const { ctx, aw, ah } = this;
     const r = v.round;
     const now = v.now;
 
     if (r.phase === 'hooked') {
-      const t = v.phaseT;
-      // 放射狀速度線
-      const cx = w / 2;
-      const cy = h / 2;
-      const seed = Math.floor(now * 20);
-      ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      for (let i = 0; i < 28; i++) {
-        const a = (i / 28) * Math.PI * 2 + ((seed * 7 + i * 13) % 10) * 0.02;
-        const r0 = Math.min(w, h) * (0.32 + ((seed + i * 3) % 5) * 0.03);
-        const r1 = Math.max(w, h);
-        ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
-        ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
-      }
-      ctx.stroke();
-      const flash = Math.max(0, 1 - t / 0.25);
-      if (flash > 0) {
-        ctx.fillStyle = `rgba(255,255,255,${flash * 0.85})`;
-        ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(this.burst[Math.floor(now * 14) % 3], 0, 0);
+      if (v.phaseT < 0.18) {
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, aw, ah);
       }
     }
 
@@ -883,66 +864,137 @@ export class Renderer {
       const f = r.fight;
       // 連擊很高：畫面兩側出現速度線
       if (f.combo >= 30) {
-        ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        for (let i = 0; i < 14; i++) {
-          const y = ((i * 0.071 + now * 1.7) % 1) * h;
-          const len = 30 + (i % 4) * 18;
-          ctx.moveTo(0, y);
-          ctx.lineTo(len, y);
-          ctx.moveTo(w, (y + h * 0.37) % h);
-          ctx.lineTo(w - len, (y + h * 0.37) % h);
+        ctx.fillStyle = '#fff';
+        for (let i = 0; i < 12; i++) {
+          const y = R(((i * 0.083 + now * 1.7) % 1) * ah);
+          const len = 12 + (i % 4) * 8;
+          ctx.fillRect(0, y, len, 1);
+          ctx.fillRect(aw - len, (y + R(ah * 0.37)) % ah, len, 1);
         }
-        ctx.stroke();
       }
       // 張力危險：四周閃紅框
       const ratio = f.T / FISHERS[r.fisher].snapAt;
-      if (ratio > 0.85 || fishInAir(r)) {
-        const a = 0.6 + 0.4 * Math.sin(now * 16);
-        if (this.level === 'low') {
-          ctx.strokeStyle = `rgba(255,40,40,${a * 0.7})`;
-          ctx.lineWidth = 14;
-          ctx.strokeRect(0, 0, w, h);
-        } else {
-          ctx.globalAlpha = a;
-          ctx.fillStyle = this.dangerGrad;
-          ctx.fillRect(0, 0, w, h);
-          ctx.globalAlpha = 1;
-        }
+      if ((ratio > 0.85 || fishInAir(r)) && blink(now, 6)) ctx.drawImage(this.danger, 0, 0);
+
+      // 魚衝刺：漁夫畫面在魚衝過去的那一側閃紅光
+      if (f.dash && !f.dash.resolved && v.side === 'fisher' && blink(now, 10)) {
+        const t = 24;
+        const src = { right: [aw - t, 0, t, ah], left: [0, 0, t, ah], up: [0, 0, aw, t], down: [0, ah - t, aw, t] }[f.dash.dir];
+        ctx.drawImage(this.danger, ...src, ...src);
       }
     }
 
-    // 魚衝刺：漁夫畫面在魚衝過去的那一側閃紅光
-    if (r.phase === 'fight' && r.fight?.dash && !r.fight.dash.resolved && v.side === 'fisher') {
-      const a = 0.35 + 0.3 * Math.sin(now * 25);
-      ctx.fillStyle = `rgba(255,60,60,${a})`;
-      const t = 26;
-      const dir = r.fight.dash.dir;
-      if (dir === 'right') ctx.fillRect(w - t, 0, t, h);
-      else if (dir === 'left') ctx.fillRect(0, 0, t, h);
-      else if (dir === 'up') ctx.fillRect(0, 0, w, t);
-      else ctx.fillRect(0, h - t, w, t);
-    }
-
     // 打擊停格的白光
-    if (v.hitFlash > 0) {
-      ctx.fillStyle = `rgba(255,255,255,${v.hitFlash * 0.55})`;
-      ctx.fillRect(0, 0, w, h);
+    if (v.hitFlash > 0.35) {
+      ctx.fillStyle = `rgba(255,255,255,${v.hitFlash > 0.7 ? 0.6 : 0.3})`;
+      ctx.fillRect(0, 0, aw, ah);
     }
     this.drawParticles(v.particles, now, true);
   }
 
   drawJoystick(j) {
-    const { ctx } = this;
-    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(j.ox, j.oy, 50, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.7)';
-    ctx.beginPath();
-    ctx.arc(j.ox + j.dx * 50, j.oy + j.dy * 50, 20, 0, Math.PI * 2);
-    ctx.fill();
+    const { ctx, P } = this;
+    const x = j.ox / P;
+    const y = j.oy / P;
+    const rr = 50 / P;
+    pxRing(ctx, x, y, rr, rr, '#fff', { size: 2, gap: 2 });
+    const kx = R(x + j.dx * rr);
+    const ky = R(y + j.dy * rr);
+    ctx.fillStyle = PALETTE.k;
+    ctx.fillRect(kx - 8, ky - 6, 16, 12);
+    ctx.fillRect(kx - 6, ky - 8, 12, 16);
+    ctx.fillStyle = PALETTE.w;
+    ctx.fillRect(kx - 7, ky - 5, 14, 10);
+    ctx.fillRect(kx - 5, ky - 7, 10, 14);
+    ctx.fillStyle = PALETTE.M;
+    ctx.fillRect(kx - 5, ky + 4, 10, 2);
+  }
+
+  // ---------- 文字層 ----------
+
+  // 遊戲像素 → CSS 像素（算進鏡頭放大和震動）
+  toCss(x, y) {
+    const c = this.cam;
+    return [((x - c.fx) * c.zoom + c.fx + c.sx) * this.P, ((y - c.fy) * c.zoom + c.fy + c.sy) * this.P];
+  }
+
+  drawText(v, s) {
+    const g = this.fctx;
+    if (!g) return;
+    if (this.fxDirty) g.clearRect(0, 0, this.w, this.h);
+    this.fxDirty = false;
+    const now = v.now;
+    const r = v.round;
+
+    for (const p of v.particles) {
+      if (p.kind !== 'text') continue;
+      const age = now - p.t0;
+      const k = age / p.dur;
+      if (k < 0 || k > 1 || (k > 0.8 && blink(now, 14))) continue;
+      const [x, y] = p.screen ? [p.px, p.py] : this.toCss(...this.toArt(p.x, p.y));
+      // pop：一出現先放大一級再縮回
+      const size = p.size + (p.pop && age < 0.1 ? 12 : 0);
+      this.pixelText(p.text, x, y - Math.floor(k * 6) * ((p.rise ?? 48) / 6), size, p.color || '#fff');
+    }
+
+    for (const b of v.bubbles || []) {
+      const age = now - b.t0;
+      if (age < 0 || age > 1.8) continue;
+      if (b.who === 'fisher' && this.fisherHead) this.speech(b.text, ...this.toCss(this.fisherHead[0] + 6, this.fisherHead[1] - 2), PALETTE.B, r.phase === 'fight' ? this.w * 0.3 - 12 : 0);
+      else if (b.who === 'fish' && s.fish) this.speech(b.text, ...this.toCss(s.fish.x, s.fish.y - 12), PALETTE.O);
+    }
+
+    // 沒有字的時候整層藏起來，瀏覽器就不用合成它
+    if (this.fxShown !== this.fxDirty) {
+      this.fxShown = this.fxDirty;
+      this.fx.style.display = this.fxDirty ? 'block' : 'none';
+    }
+  }
+
+  // 像素字 + 粗描邊；size 用 12 的倍數筆畫才銳利
+  pixelText(text, x, y, size, color) {
+    const g = this.fctx;
+    this.fxDirty = true;
+    g.font = `${size}px ${FONT}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    x = R(x);
+    y = R(y);
+    const u = Math.max(2, R(size / 12));
+    g.fillStyle = PALETTE.k;
+    for (const [dx, dy] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1], [0, 2]]) g.fillText(text, x + dx * u, y + dy * u);
+    g.fillStyle = color;
+    g.fillText(text, x, y);
+  }
+
+  // 對話框：像素缺角 + 小尾巴。maxW：拔河時右邊有儀表板，超過這個寬度就換行
+  speech(text, x, y, color, maxW = 0) {
+    const g = this.fctx;
+    this.fxDirty = true;
+    g.font = `16px ${FONT}`;
+    const lines = [];
+    for (const ch of text) {
+      const last = lines[lines.length - 1];
+      // 標點不要自己落在行首
+      if (last === undefined || (maxW && g.measureText(last + ch).width > maxW - 16 && !'！？…～，。'.includes(ch))) lines.push(ch);
+      else lines[lines.length - 1] += ch;
+    }
+    const w = Math.ceil(Math.max(...lines.map((l) => g.measureText(l).width))) + 16;
+    const h = 8 + lines.length * 20;
+    const left = R(Math.max(6, Math.min(this.w - w - 6, x - w / 2)));
+    const top = R(Math.max(100, y - h - 8)); // 上面 100px 是分數和資訊列
+    const tail = R(Math.max(left + 8, Math.min(left + w - 14, x - 3)));
+    g.fillStyle = color;
+    g.fillRect(left - 2, top, w + 4, h);
+    g.fillRect(left, top - 2, w, h + 4);
+    g.fillRect(tail - 2, top + h, 10, 4);
+    g.fillRect(tail, top + h + 4, 6, 2);
+    g.fillStyle = '#fffaf0';
+    g.fillRect(left, top, w, h);
+    g.fillRect(tail, top + h, 6, 2);
+    g.fillStyle = color;
+    g.textAlign = 'left';
+    g.textBaseline = 'middle';
+    lines.forEach((l, i) => g.fillText(l, left + 8, top + 15 + i * 20));
   }
 }

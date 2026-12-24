@@ -1,7 +1,8 @@
-# 第三方函式庫
+# 第三方函式庫與字型
 
 - peerjs.min.js — PeerJS 1.5.4 (MIT)
 - qrcode.js — qrcode-generator 1.4.4, Copyright (c) 2009 Kazuhiko Arase (MIT)
+- fonts/fusion-pixel-12px-tc.woff2 — Fusion Pixel 12px Proportional TC，取自 @fontsource/fusion-pixel-12px-proportional-tc 5.3.1，未修改 (SIL OFL 1.1)。授權全文：[fonts/LICENSE-fusion-pixel.txt](fonts/LICENSE-fusion-pixel.txt)
 
 ## PeerJS license
 

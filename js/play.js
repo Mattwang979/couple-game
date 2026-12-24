@@ -5,11 +5,12 @@ import { canUlt, fishInRange, counterDir, isFrozen, pingCooldown, inSeaweed } fr
 import { sideOf, other } from './match.js';
 import { Renderer, fightX, QUALITY } from './render.js';
 import { sfx, vibrate, unlockAudio } from './audio.js';
+import { icon, portrait, rich } from './icons.js';
 
 const $ = (id) => document.getElementById(id);
-const ARROW = { left: '⬅', right: '➡', up: '⬆', down: '⬇' };
+const ARROW = { left: 'arrowLeft', right: 'arrowRight', up: 'arrowUp', down: 'arrowDown' };
 const DASH_WORD = { right: '往外衝', left: '衝向你', up: '往上竄', down: '往下潛' };
-const CONFETTI = ['#ff6f91', '#ffd84d', '#4fb8e8', '#7ee0c3', '#b7a6ff', '#ff9f43'];
+const CONFETTI = ['#ff8a8f', '#ffe867', '#8be9fd', '#7ed957', '#b48cf2', '#ff8a2a'];
 const QUALITY_KEY = 'couple-fishing-quality';
 const QUALITY_ORDER = ['high', 'medium', 'low'];
 const QUALITY_LABEL = { auto: '自動', high: '高', low: '低' };
@@ -31,7 +32,7 @@ export class PlayScreen {
     this.me = me;
     this.stateAge = stateAge;
     this.canvas = $('pond');
-    this.renderer = new Renderer(this.canvas);
+    this.renderer = new Renderer(this.canvas, $('pond-fx'));
     this.particles = [];
     this.serial = null;
     this.lastEventId = 0;
@@ -314,7 +315,7 @@ export class PlayScreen {
 
   // 跳出彈跳放大的大字（BLOCK!、+7m! 之類）
   impact(text, color, now) {
-    this.addParticle({ kind: 'text', screen: true, px: this.renderer.w / 2, py: this.renderer.h * 0.44, text, size: 38, color, pop: true, rise: 30, dur: 0.9 }, now);
+    this.addParticle({ kind: 'text', screen: true, px: this.renderer.w / 2, py: this.renderer.h * 0.44, text, size: 36, color, pop: true, rise: 30, dur: 0.9 }, now);
   }
 
   // 打擊停格 + 白光
@@ -336,14 +337,14 @@ export class PlayScreen {
   }
 
   floatText(text, now, opts = {}) {
-    this.addParticle({ kind: 'text', screen: true, px: this.renderer.w / 2, py: this.renderer.h * 0.25, size: 34, color: '#ffd84d', dur: 1.6, text, ...opts }, now);
+    this.addParticle({ kind: 'text', screen: true, px: this.renderer.w / 2, py: this.renderer.h * 0.25, size: 36, color: '#ffe867', dur: 1.6, text, ...opts }, now);
   }
 
   // 大招 cut-in
-  cutIn(side, emoji, name, mine) {
+  cutIn(side, id, name, mine) {
     const el = $('cutin');
     el.className = `cutin ${side}`;
-    el.innerHTML = `<div class="band"><span class="face">${emoji}</span><span class="txt"><small>${mine ? '大招！' : '對方的大招！'}</small>${name}</span></div>`;
+    el.innerHTML = `<div class="band">${portrait(id, side === 'fisher' ? 2 : 3, true)}<span class="txt"><small>${mine ? '大招！' : '對方的大招！'}</small>${name}</span></div>`;
     void el.offsetWidth;
     el.classList.add('show');
     clearTimeout(this.cutinTimer);
@@ -354,7 +355,7 @@ export class PlayScreen {
 
   banner(text, color) {
     const el = $('banner');
-    el.textContent = text;
+    el.innerHTML = rich(text);
     el.style.color = color || '#fff';
     el.classList.remove('show');
     void el.offsetWidth;
@@ -392,7 +393,7 @@ export class PlayScreen {
           this.impulse = 18;
           this.splash(r.fishPos.x, now, 16, 1.3);
           this.bubbles(r.fishPos.x, r.fishPos.y, now, 12);
-          this.banner(isFisher ? '中魚了！🎣' : '被釣到了！😱', '#ffd84d');
+          this.banner(isFisher ? ':rod: 中魚了！' : ':excl: 被釣到了！', '#ffe867');
           this.setBite('none');
           this.hitStop(0.12);
           this.shout('fisher', 'hooked', e, r.fisher, now);
@@ -403,13 +404,13 @@ export class PlayScreen {
         case 'miss':
           sfx('miss');
           this.flickAt = now;
-          if (isFisher) this.banner(e.wasFake ? '被騙了！🪱 -1' : '落空！🪱 -1');
-          else this.banner(e.wasFake ? '騙到了！😏' : '嚇我一跳！');
+          if (isFisher) this.banner(e.wasFake ? '被騙了！:worm: -1' : '落空！:worm: -1');
+          else this.banner(e.wasFake ? '騙到了！嘿嘿' : '嚇我一跳！');
           break;
         case 'eaten':
           sfx('eaten');
           vibrate(60);
-          this.banner(isFisher ? `餌被吃掉了！(${e.eaten}/${RULES.eatToWin})` : `好吃！🍽 ${e.eaten}/${RULES.eatToWin}`);
+          this.banner(isFisher ? `餌被吃掉了！(${e.eaten}/${RULES.eatToWin})` : `好吃！:bait: ${e.eaten}/${RULES.eatToWin}`);
           this.bubbles(this.displayPos.x, this.displayPos.y, now, 6);
           break;
         case 'dash':
@@ -425,7 +426,7 @@ export class PlayScreen {
           break;
         case 'block':
           sfx('block');
-          this.banner(isFisher ? '擋下了！💪' : '被擋住了！');
+          this.banner(isFisher ? ':fist: 擋下了！' : '被擋住了！');
           this.impact('BLOCK!', '#7ecbff', now);
           this.react = { kind: 'brace', at: now };
           this.hitStop(0.08);
@@ -434,19 +435,19 @@ export class PlayScreen {
         case 'dashHit':
           sfx('hit');
           this.impulse = 16;
-          this.impact({ right: '+7m!', left: '鬆線!', up: '+5m!', down: '+5m!' }[e.dir], '#ff6b6b', now);
+          this.impact({ right: '+7m!', left: '鬆線!', up: '+5m!', down: '+5m!' }[e.dir], '#ff8a8f', now);
           this.react = { kind: 'stumble', at: now };
           this.hitStop(0.08);
           this.shout('fish', 'hit', e, r.fish, now);
           if (e.dir === 'left') this.banner(isFisher ? '線鬆了！快收線！' : '衝向漁夫！線鬆了！');
-          else this.banner(isFisher ? '被拖走了！' : '衝啊！🌊');
+          else this.banner(isFisher ? '被拖走了！' : '衝啊！');
           break;
         case 'jump':
           sfx('jump');
           vibrate([50, 50, 50]);
           setTimeout(() => this.splash(this.fightPos.x, this.animClock, 14, 1.2), RULES.jumpWarn * 1000);
           this.shout('fish', 'jump', e, r.fish, now);
-          this.banner(isFisher ? '跳起來了！放手！✋' : '飛起來！🐬', '#ffd84d');
+          this.banner(isFisher ? ':paper: 跳起來了！放手！' : ':jump: 飛起來！', '#ffe867');
           break;
         case 'land':
           this.splash(this.fightPos.x, now, 18, 1.4);
@@ -456,7 +457,7 @@ export class PlayScreen {
         case 'reelAir':
           if (isFisher) {
             vibrate(30);
-            this.banner('魚在空中！別收線！⚠️', '#ff4d4f');
+            this.banner(':excl: 魚在空中！別收線！', '#ff8a8f');
           }
           break;
         case 'overload':
@@ -466,7 +467,7 @@ export class PlayScreen {
             sfx('creak');
             vibrate(150);
           }
-          this.impact('危險!', '#ff4d4f', now);
+          this.impact('危險!', '#ff8a8f', now);
           this.shout('fisher', 'danger', e, r.fisher, now);
           break;
         case 'dashDenied':
@@ -477,8 +478,8 @@ export class PlayScreen {
           break;
         case 'ping':
           sfx('sonar');
-          if (isFisher) this.banner(e.found ? '📡 找到了！' : '📡 沒找到…', e.found ? '#7dffb0' : '#fff');
-          else this.banner(e.found ? '被聲納掃到了！快跑！' : '躲過聲納了 😏', e.found ? '#ff6b6b' : '#7dffb0');
+          if (isFisher) this.banner(e.found ? ':radar: 找到了！' : ':radar: 沒找到…', e.found ? '#7ed957' : '#fff');
+          else this.banner(e.found ? '被聲納掃到了！快跑！' : ':hidden: 躲過聲納了', e.found ? '#ff8a8f' : '#7ed957');
           break;
         case 'shrimpSpawn':
           sfx('tap');
@@ -486,13 +487,13 @@ export class PlayScreen {
         case 'shrimp':
           sfx('eaten');
           this.bubbles(e.x, e.y, now, 8);
-          this.addParticle({ kind: 'text', x: e.x, y: e.y - 0.06, text: isFisher ? '🦐 被吃掉了' : '🦐 好吃！大招 +40', size: 18, dur: 1.4 }, now);
+          this.addParticle({ kind: 'text', x: e.x, y: e.y - 0.06, text: isFisher ? '小蝦被吃掉了' : '好吃！大招 +40', size: 24, dur: 1.4 }, now);
           break;
         case 'hurry':
-          this.banner(isFisher ? '最後 10 秒！' : '快餓暈了！快吃餌！', '#ff6b6b');
+          this.banner(isFisher ? '最後 10 秒！' : '快餓暈了！快吃餌！', '#ff8a8f');
           break;
         case 'combo':
-          this.impact(`${e.combo} COMBO!`, e.combo >= 30 ? '#ff6b3d' : '#ffd84d', now);
+          this.impact(`${e.combo} COMBO!`, e.combo >= 30 ? '#ff6b3d' : '#ffe867', now);
           if (e.combo >= 20) this.shout('fisher', 'combo', e, r.fisher, now);
           break;
         case 'ult': {
@@ -500,7 +501,7 @@ export class PlayScreen {
           vibrate(100);
           const mine = e.side === side;
           const data = e.side === 'fish' ? FISH[r.fish] : FISHERS[r.fisher];
-          this.cutIn(e.side, data.emoji, e.name, mine);
+          this.cutIn(e.side, data.id, e.name, mine);
           this.impulse = 10;
           if (e.char === 'octopus' && isFisher) this.inkWiped = 0;
           this.shout(e.side, 'ult', e, e.char, now);
@@ -510,8 +511,8 @@ export class PlayScreen {
           const iWin = e.winner === side;
           sfx(e.reason === 'snap' ? 'snap' : iWin ? 'win' : 'lose');
           vibrate(iWin ? [80, 40, 80] : 300);
-          const head = e.reason === 'caught' ? `釣到${fishData.name}了！` : e.reason === 'snap' ? '啪！線斷了！' : e.winner === 'fish' ? `${fishData.emoji} 逃走了！` : '魚餓暈了！';
-          this.banner(`${head} ${iWin ? '🎉' : '😭'}`, iWin ? '#ffd84d' : '#fff');
+          const head = e.reason === 'caught' ? `釣到${fishData.name}了！` : e.reason === 'snap' ? '啪！線斷了！' : e.winner === 'fish' ? `${fishData.name}逃走了！` : '魚餓暈了！';
+          this.banner(`${iWin ? ':party:' : ':cry:'} ${head}`, iWin ? '#ffe867' : '#fff');
           const loserSide = e.winner === 'fish' ? 'fisher' : 'fish';
           this.shout(e.winner, 'win', e, e.winner === 'fish' ? r.fish : r.fisher, now);
           this.shout(loserSide, 'lose', { id: e.id + 1 }, loserSide === 'fish' ? r.fish : r.fisher, now + 0.6);
@@ -520,12 +521,12 @@ export class PlayScreen {
             this.flickAt = now;
             this.splash(this.fightPos.x, now, 20, 1.5);
             this.confetti(now);
-            this.floatText(`+${e.points}`, now, { py: this.renderer.h * 0.3, size: 44, dur: 2.4 });
+            this.floatText(`+${e.points}`, now, { py: this.renderer.h * 0.3, size: 48, dur: 2.4 });
           } else if (e.reason === 'snap') {
             this.impulse = 24;
           } else if (e.reason === 'ate' || e.reason === 'nobait') {
             this.bubbles(this.displayPos.x, this.displayPos.y, now, 16);
-            this.addParticle({ kind: 'text', x: this.displayPos.x, y: this.displayPos.y - 0.08, text: '嗝～', size: 26, dur: 1.6 }, now);
+            this.addParticle({ kind: 'text', x: this.displayPos.x, y: this.displayPos.y - 0.08, text: '嗝～', size: 24, dur: 1.6 }, now);
           } else if (e.reason === 'starve') {
             this.addParticle({ kind: 'text', x: this.displayPos.x, y: this.displayPos.y - 0.08, text: '餓…', size: 24, dur: 1.6 }, now);
           }
@@ -549,28 +550,28 @@ export class PlayScreen {
     const side = mode.split('-')[0];
     const ultData = side === 'fish' ? FISH[r.fish].ult : FISHERS[r.fisher].ult;
     const ult = ultData.phases.includes(mode.split('-')[1])
-      ? `<button class="ctl ult" data-ctl="ult"><span class="e">✨</span>${ultData.name}</button>`
+      ? `<button class="ctl ult" data-ctl="ult">${icon('star')}${ultData.name}</button>`
       : '';
     const hint = $('hint');
     switch (mode) {
       case 'fish-lure':
         el.innerHTML = `
-          <button class="ctl fake" data-ctl="fake"><span class="e">🫧</span>假咬</button>
-          <button class="ctl real" data-ctl="real"><span class="e">😋</span>真咬</button>
+          <button class="ctl fake" data-ctl="fake">${icon('bubble')}假咬</button>
+          <button class="ctl real" data-ctl="real">${icon('chomp')}真咬</button>
           ${ult}`;
         hint.textContent = '拖曳畫面游動 · 游到魚鉤旁按住咬餌';
         break;
       case 'fisher-lure':
-        el.innerHTML = `<button class="ctl gauge ping" data-ctl="ping"><span class="e">📡</span>聲納</button>${ult}<button class="ctl main" data-ctl="yank"><span class="e">🎣</span>提竿！</button>`;
+        el.innerHTML = `<button class="ctl gauge ping" data-ctl="ping">${icon('radar')}聲納</button>${ult}<button class="ctl main" data-ctl="yank">${icon('rod', 3)}提竿！</button>`;
         hint.textContent = '用聲納找魚 · 點水裡拋竿 · 魚真咬時提竿';
         break;
       case 'fish-fight':
-        el.innerHTML = `<button class="ctl" data-ctl="jump"><span class="e">🐬</span>跳！</button><button class="ctl main gauge struggle" data-ctl="struggle"><span class="e">💪</span>掙扎！</button>${ult}`;
-        hint.textContent = '狂點掙扎跟漁夫比手速！集滿氣後滑動畫面衝刺';
+        el.innerHTML = `<button class="ctl" data-ctl="jump">${icon('jump')}跳！</button><button class="ctl main gauge struggle" data-ctl="struggle">${icon('fist', 3)}掙扎！</button>${ult}`;
+        hint.textContent = '狂點掙扎！集滿氣就能滑動衝刺';
         break;
       case 'fisher-fight':
-        el.innerHTML = `${ult}<button class="ctl main" data-ctl="reel"><span class="e">🌀</span>收線</button>`;
-        hint.textContent = '狂點收線跟魚比手速，張力變紅就停手 · 魚衝刺時按紅色按鈕';
+        el.innerHTML = `${ult}<button class="ctl main" data-ctl="reel">${icon('reel', 3)}收線</button>`;
+        hint.textContent = '狂點收線比手速！張力變紅就停手';
         break;
       default:
         el.innerHTML = '';
@@ -633,19 +634,19 @@ export class PlayScreen {
     this.text('h-op', m.names[op]);
     this.text('h-score-me', String(m.scores[this.me]));
     this.text('h-score-op', String(m.scores[op]));
-    this.text('h-round', `第 ${m.roundNo + 1}/${m.totalRounds} 局${r.multiplier > 1 ? ' ×2' : ''} · ${side === 'fish' ? FISH[r.fish].emoji + '魚' : '🎣漁夫'}`);
+    this.html('h-round', `${icon(side === 'fish' ? 'fish' : 'rod')}${m.roundNo + 1}/${m.totalRounds}局${r.multiplier > 1 ? '×2' : ''}`);
 
     const timed = r.phase === 'lure' || r.phase === 'fight';
     this.hide('h-timer', !timed);
     if (timed) {
       const left = Math.max(0, r.phaseEnd - r.clock);
-      this.text('h-timer', `⏱ ${Math.ceil(left)}`);
+      this.html('h-timer', `${icon('clock')}${Math.ceil(left)}`);
       this.cls('h-timer', 'low', left < 10);
     }
 
     const L = r.lure;
-    const baits = `<span class="pill">🪱 ×${L.baits}</span>`;
-    const eaten = `<span class="pill">🍽 ${L.eaten}/${RULES.eatToWin}</span>`;
+    const baits = `<span class="chip">${icon('worm')}×${L.baits}</span>`;
+    const eaten = `<span class="chip">${icon('bait')}${L.eaten}/${RULES.eatToWin}</span>`;
     this.html('h-status', r.phase === 'lure' || r.phase === 'hooked' ? baits + eaten : baits);
 
     // 吃餌進度只有魚看得到
@@ -663,12 +664,12 @@ export class PlayScreen {
       const distFrac = Math.min(1, f.d / RULES.escapeDistance);
       this.bar('h-dist-fill', 1 - distFrac);
       this.style('h-dist-fish', 'left', `${((1 - distFrac) * 100).toFixed(1)}%`);
-      this.text('h-dist-fish', FISH[r.fish].emoji);
+      this.html('h-dist-fish', portrait(r.fish, 1));
       this.text('h-dist', `${f.d.toFixed(1)}m`);
       const tFrac = Math.min(1, f.T / snapAt);
       this.bar('h-tension-fill', tFrac);
       const slack = f.T <= RULES.slackLimit;
-      this.style('h-tension-fill', 'background', slack ? '#9aa3b5' : tFrac > 0.85 ? 'var(--bad)' : tFrac > 0.6 ? 'var(--warn)' : 'var(--good)');
+      this.style('h-tension-fill', 'background', slack ? '#8b9bb4' : tFrac > 0.85 ? 'var(--bad)' : tFrac > 0.6 ? 'var(--warn)' : 'var(--good)');
       this.style('h-tension-danger', 'width', '15%');
       this.text('h-tension', slack ? '鬆！' : `${Math.round(f.T)}`);
       this.bar('h-stamina-fill', (side === 'fish' ? f.fishSt : f.fisherSt) / 100);
@@ -682,7 +683,7 @@ export class PlayScreen {
       danger = tFrac >= 0.85;
       if (side === 'fisher') {
         const t = performance.now();
-        if (danger && !this.inDanger) this.banner('快斷了！先停手！✋', '#ff4d4f');
+        if (danger && !this.inDanger) this.banner(':paper: 快斷了！先停手！', '#ff8a8f');
         if (danger && t - this.lastDangerBuzz > 400) {
           this.lastDangerBuzz = t;
           vibrate(60);
@@ -696,7 +697,7 @@ export class PlayScreen {
     const combo = fighting ? r.fight.combo : 0;
     this.hide('combo', combo < 3);
     if (combo >= 3) {
-      const fire = combo >= 30 ? ' 🔥🔥' : combo >= 10 ? ' 🔥' : '';
+      const fire = combo >= 30 ? icon('flame', 3) : combo >= 10 ? icon('flame') : '';
       this.html('combo', `${side === 'fisher' ? '' : '<small>對方</small>'}連擊 <b>×${combo}</b>${fire}`);
       this.cls('combo', 'hot', combo >= 10);
       this.cls('combo', 'fire', combo >= 30);
@@ -715,8 +716,8 @@ export class PlayScreen {
     this.hide('counter', !showCounter);
     this.counterDir = showCounter ? counterDir(dash.dir) : null;
     if (showCounter) {
-      this.text('counter-arrow', ARROW[counterDir(dash.dir)]);
-      this.html('counter-text', `魚${DASH_WORD[dash.dir]} ${ARROW[dash.dir]}！<br>點這裡拉回來！`);
+      this.html('counter-arrow', icon(ARROW[counterDir(dash.dir)], 4));
+      this.html('counter-text', `魚${DASH_WORD[dash.dir]} ${icon(ARROW[dash.dir])}<br>點這裡拉回來！`);
       const total = RULES.dashWindow * (r.clock < r.effects.sonar ? 2 : 1);
       this.bar('counter-fill', (dash.deadline - r.clock) / total);
     }
@@ -764,7 +765,7 @@ export class PlayScreen {
         btn.style.setProperty('--p', g);
         btn.classList.toggle('ready', g >= 100);
       }
-      this.text('hint', g >= 100 ? '⚡ 衝刺集滿了！滑動畫面衝刺！' : '狂點掙扎跟漁夫比手速！集滿氣後滑動畫面衝刺');
+      this.text('hint', g >= 100 ? '衝刺集滿了！滑動畫面衝刺！' : '狂點掙扎！集滿氣就能滑動衝刺');
     }
     if (mode === 'fisher-lure') {
       const btn = $('controls').querySelector('[data-ctl="ping"]');

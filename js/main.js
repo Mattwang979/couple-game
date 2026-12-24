@@ -3,9 +3,12 @@
 
 import { hostRoom, joinRoom } from './net.js';
 import { createMatch, matchAction, tickMatch } from './match.js';
+import { RULES } from './data.js';
 import { Screens } from './ui.js';
 import { PlayScreen } from './play.js';
-import { unlockAudio } from './audio.js';
+import { Renderer } from './render.js';
+import { installPixelStyles, icon } from './icons.js';
+import { unlockAudio, playMusic, toggleSound, soundOn, sfx } from './audio.js';
 
 const params = new URLSearchParams(location.search);
 const LOCAL = params.has('local');
@@ -21,11 +24,13 @@ let play = null;
 let lastHeard = 0;
 let lastStateAt = 0; // 最近一次拿到新狀態的時間（房主：模擬一步；對方：收到封包）
 let ended = false;
+let screenId = 's-home';
 const timers = [];
 
 // ---------- 小工具 ----------
 
 function show(id) {
+  screenId = id;
   for (const s of document.querySelectorAll('.screen')) s.classList.toggle('active', s.id === id);
 }
 
@@ -84,6 +89,16 @@ function refresh() {
   if (match.screen === 'play') play.start();
   else play.stop();
   screens.render(match);
+  chooseMusic();
+}
+
+// 選單一首、等魚一首（最後 10 秒加快）、拔河一首；暫停和單局結束時停下來
+function chooseMusic() {
+  const r = match?.round;
+  if (match?.screen !== 'play' || !r) playMusic('menu');
+  else if (match.paused || r.phase === 'over') playMusic(null);
+  else if (r.phase === 'lure') playMusic('lure', r.phaseEnd - r.clock <= RULES.hurryTime ? 1.35 : 1);
+  else playMusic('fight');
 }
 
 function send(action) {
@@ -102,6 +117,7 @@ function lost(msg) {
   ended = true;
   timers.forEach(clearInterval);
   play?.stop();
+  playMusic(null);
   $('lost-msg').textContent = msg;
   $('overlay-lost').hidden = false;
 }
@@ -170,7 +186,8 @@ async function startHost() {
       onCode: (code) => {
         const url = inviteUrl(code);
         $('lobby-title').textContent = '請對方輸入房號';
-        $('lobby-code').textContent = code;
+        $('lobby-code').innerHTML = [...code].map((d) => `<span>${d}</span>`).join('');
+        $('lobby-code').setAttribute('aria-label', `房號 ${code}`);
         $('lobby-hint').textContent = '或用對方手機掃 QR code 直接加入';
         try {
           const qr = window.qrcode(0, 'M');
@@ -234,6 +251,43 @@ window.__game = {
 };
 
 // ---------- 首頁與全域事件 ----------
+
+installPixelStyles();
+
+// 選單背後的像素池塘：一秒 12 格就夠，切到對戰或切出去就不畫
+const pond = new Renderer($('menu-pond'));
+const drawPond = () => pond.draw({ round: null, now: performance.now() / 1000 });
+drawPond();
+setInterval(() => {
+  if (!document.hidden && screenId !== 's-play' && screenId !== 's-reveal') drawPond();
+}, 1000 / 12);
+addEventListener('resize', () => {
+  pond.resize();
+  drawPond();
+});
+
+// 音樂 / 音效開關（首頁和暫停選單各有一組）
+function paintSound() {
+  for (const b of document.querySelectorAll('[data-snd]')) {
+    const kind = b.dataset.snd;
+    const on = soundOn(kind);
+    b.innerHTML = `${icon(kind === 'music' ? 'music' : 'sound')}${kind === 'music' ? '音樂' : '音效'}：${on ? '開' : '關'}`;
+    b.classList.toggle('off', !on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+}
+for (const b of document.querySelectorAll('[data-snd]')) {
+  b.addEventListener('click', () => {
+    toggleSound(b.dataset.snd);
+    paintSound();
+    sfx('tap');
+  });
+}
+paintSound();
+
+// 瀏覽器規定要先點一下才能出聲
+addEventListener('pointerdown', unlockAudio);
+playMusic('menu');
 
 $('name').value = storage(NAME_KEY) || '';
 $('btn-host').addEventListener('click', startHost);
